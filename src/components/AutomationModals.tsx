@@ -308,6 +308,7 @@ interface DocuMineModalProps {
   onClose: () => void;
   documents: AuditDocument[];
   aiConfig: AIConfig;
+  isAdmin: boolean;
   onOpenAiSettings: () => void;
   onApplyExtraction: (
     fields: DocuMineFieldDef[],
@@ -320,6 +321,7 @@ export function DocuMineModal({
   onClose,
   documents,
   aiConfig,
+  isAdmin,
   onOpenAiSettings,
   onApplyExtraction,
 }: DocuMineModalProps) {
@@ -552,23 +554,27 @@ export function DocuMineModal({
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-violet-200 bg-violet-50/70 px-3 py-2">
             <div className="flex items-center gap-2">
               <span className="font-semibold text-violet-900">
-                AI Engine: {AI_PROVIDER_PRESETS[aiConfig.provider].label}
+                {isAdmin
+                  ? `AI Engine: ${AI_PROVIDER_PRESETS[aiConfig.provider].label}`
+                  : "ระบบดึงข้อมูลอัจฉริยะพร้อมทำงาน"}
               </span>
-              {aiConfig.provider !== "local-heuristic" && (
+              {isAdmin && aiConfig.provider !== "local-heuristic" && (
                 <span className="rounded bg-white px-1.5 py-0.5 font-mono text-[10px] text-violet-800 border border-violet-200">
                   {aiConfig.model}
                 </span>
               )}
             </div>
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={onOpenAiSettings}
-                className="inline-flex items-center gap-1 rounded border border-violet-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-violet-800 hover:bg-violet-100"
-              >
-                <Settings2 className="w-3 h-3" />
-                <span>เปลี่ยน AI Provider / API Key</span>
-              </button>
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={onOpenAiSettings}
+                  className="inline-flex items-center gap-1 rounded border border-violet-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-violet-800 hover:bg-violet-100"
+                >
+                  <Settings2 className="w-3 h-3" />
+                  <span>ตั้งค่า AI</span>
+                </button>
+              )}
               <button
                 type="button"
                 disabled={runningAi}
@@ -580,7 +586,7 @@ export function DocuMineModal({
                 ) : (
                   <Sparkles className="w-3.5 h-3.5" />
                 )}
-                <span>{runningAi ? "กำลังสแกน..." : "สแกนและดึงข้อมูลด้วย DocuMine"}</span>
+                <span>{runningAi ? "กำลังดึงข้อมูล..." : "ดึงข้อมูลจากชุดเอกสาร"}</span>
               </button>
             </div>
           </div>

@@ -50,6 +50,7 @@ interface DocumentViewerProps {
   snips: SnipLink[];
   activeSnipId: string | null;
   ocrConfig: OpenThaiOcrConfig;
+  isAdmin: boolean;
   onOpenOcrSettings: () => void;
   onCreateSnipFromRect: (
     type: SnipType,
@@ -82,6 +83,7 @@ export function DocumentViewer({
   snips,
   activeSnipId,
   ocrConfig,
+  isAdmin,
   onOpenOcrSettings,
   onCreateSnipFromRect,
   onApplyTableSnip,
@@ -203,17 +205,21 @@ export function DocumentViewer({
 
   const runOpenThaiOcrOnCrop = async (
     cropUrl: string,
-    task: "text" | "table"
+    task: "text" | "table",
+    preferVision = false
   ): Promise<string | null> => {
     setRunningOcr(true);
     setOcrError(null);
     try {
+      const effectiveConfig = preferVision
+        ? { ...ocrConfig, mode: "openai-vision" as const }
+        : ocrConfig;
       const res = await fetch("/api/ocr", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "ocr",
-          config: ocrConfig,
+          config: effectiveConfig,
           imageDataUrl: cropUrl,
           task,
         }),
@@ -224,13 +230,21 @@ export function DocumentViewer({
         error?: string;
       };
       if (!json.ok) {
-        setOcrError(json.error || "OpenThai OCR ไม่สามารถอ่านภาพได้");
+        setOcrError(
+          isAdmin
+            ? json.error || "ไม่สามารถเชื่อมต่อบริการอ่านข้อความได้"
+            : "ระบบอ่านข้อความอัตโนมัติยังไม่พร้อมใช้งาน กรุณาพิมพ์ค่าเองหรือติดต่อผู้ดูแลระบบ"
+        );
         return null;
       }
       return json.text ?? "";
     } catch (err) {
       setOcrError(
-        err instanceof Error ? err.message : "เชื่อมต่อ OpenThai OCR ไม่สำเร็จ"
+        isAdmin
+          ? err instanceof Error
+            ? err.message
+            : "เชื่อมต่อ OCR ไม่สำเร็จ"
+          : "ไม่สามารถเชื่อมต่อบริการอ่านข้อความอัตโนมัติได้ กรุณาพิมพ์ค่าเอง"
       );
       return null;
     } finally {
@@ -547,10 +561,10 @@ export function DocumentViewer({
                 ? "bg-cyan-50 border-cyan-500 text-cyan-800"
                 : "border-slate-200 text-slate-600 hover:bg-slate-50"
             }`}
-            title="โหมดลากครอบภาพเอง (Manual Crop + OpenThai OCR 2.1.4) สำหรับเอกสารไม่มี Text Layer หรือตราประทับ"
+            title="โหมดลากครอบภาพเอง สำหรับเอกสารภาพสแกน ลายมือ หรือตราประทับ"
           >
             <Crop className="w-3 h-3" />
-            <span>Manual Crop</span>
+            <span>ลากครอบภาพ</span>
           </button>
 
           <button
@@ -569,27 +583,27 @@ export function DocumentViewer({
         </div>
       </div>
 
-      {/* No Text Layer Info Strip */}
+      {/* Clean Scan Mode Info Strip (zero internal engine/model names for regular users) */}
       {(pageHasNoTextLayer || forceManualCrop) && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-cyan-200 bg-cyan-50 px-3 py-1 text-[11px] text-cyan-950">
           <div className="flex items-center gap-1.5">
             <FileScan className="w-3.5 h-3.5 text-cyan-700 shrink-0" />
             <span>
               {pageHasNoTextLayer
-                ? "เอกสารภาพสแกน (ไม่มี Text Layer)"
-                : "เปิดโหมดลากครอบภาพเอง (Manual Crop)"}{" "}
-              — เลือก Snip (1-5) แล้วลากครอบพื้นที่เองเพื่อส่งอ่านด้วย{" "}
-              <strong>OpenThai OCR {ocrConfig.version}</strong> หรือกรอกค่าเอง
+                ? "เอกสารภาพสแกน — เลือก Snip (1-5) แล้วลากครอบจุดที่ต้องการเพื่อดึงข้อมูลลงเซลล์"
+                : "เปิดโหมดลากครอบภาพเอง — เลือก Snip (1-5) แล้วลากครอบพื้นที่ที่ต้องการบนเอกสาร"}
             </span>
           </div>
-          <button
-            type="button"
-            onClick={onOpenOcrSettings}
-            className="inline-flex items-center gap-1 rounded bg-white border border-cyan-300 px-2 py-0.5 text-[10px] font-semibold text-cyan-800 hover:bg-cyan-100"
-          >
-            <Settings2 className="w-3 h-3" />
-            <span>ตั้งค่า OpenThai OCR</span>
-          </button>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={onOpenOcrSettings}
+              className="inline-flex items-center gap-1 rounded bg-white border border-cyan-300 px-2 py-0.5 text-[10px] font-semibold text-cyan-800 hover:bg-cyan-100"
+            >
+              <Settings2 className="w-3 h-3" />
+              <span>ตั้งค่า OCR</span>
+            </button>
+          )}
         </div>
       )}
 
@@ -809,7 +823,7 @@ export function DocumentViewer({
             <div className="flex max-h-[88vh] w-full max-w-2xl flex-col rounded-xl border border-slate-200 bg-white shadow-2xl overflow-hidden">
               <div className="flex items-center justify-between bg-teal-700 px-4 py-2.5 text-white">
                 <div className="text-sm font-semibold">
-                  Table Snip {pendingTable.noTextLayer ? "(Manual Crop + OpenThai OCR)" : "Preview"} → วางลงตั้งแต่เซลล์ {selectedCell}
+                  Table Snip → วางลงตั้งแต่เซลล์ {selectedCell}
                 </div>
                 <button
                   type="button"
@@ -858,7 +872,7 @@ export function DocumentViewer({
                         ) : (
                           <FileScan className="w-3.5 h-3.5" />
                         )}
-                        <span>สแกนตารางด้วย OpenThai OCR {ocrConfig.version}</span>
+                        <span>อ่านตารางอัตโนมัติ</span>
                       </button>
                     </div>
                     {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -870,13 +884,15 @@ export function DocumentViewer({
                     {ocrError && (
                       <div className="flex items-center justify-between rounded bg-rose-50 px-2.5 py-1.5 text-[11px] text-rose-700 border border-rose-200">
                         <span>{ocrError}</span>
-                        <button
-                          type="button"
-                          onClick={onOpenOcrSettings}
-                          className="underline font-semibold ml-2 whitespace-nowrap"
-                        >
-                          ตั้งค่า OCR
-                        </button>
+                        {isAdmin && (
+                          <button
+                            type="button"
+                            onClick={onOpenOcrSettings}
+                            className="underline font-semibold ml-2 whitespace-nowrap"
+                          >
+                            ตั้งค่า
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>
@@ -977,8 +993,7 @@ export function DocumentViewer({
                 className="flex items-center justify-between px-4 py-2.5 text-white"
               >
                 <span className="text-sm font-semibold">
-                  {SNIP_META[pendingManualText.type].label} → เซลล์ {selectedCell}{" "}
-                  {pendingManualText.noTextLayer && "(Manual Crop / No Text Layer)"}
+                  {SNIP_META[pendingManualText.type].label} → เซลล์ {selectedCell}
                 </span>
                 <button
                   type="button"
@@ -993,34 +1008,58 @@ export function DocumentViewer({
                 {/* Cropped Image Preview + OpenThai OCR 2.1.4 Action */}
                 {pendingManualText.cropImageUrl && (
                   <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 space-y-2">
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="font-semibold text-slate-700">
-                        ภาพพื้นที่ที่ลากครอบเอง
+                        ภาพพื้นที่ที่เลือก
                       </span>
-                      <button
-                        type="button"
-                        disabled={runningOcr}
-                        onClick={async () => {
-                          if (!pendingManualText.cropImageUrl) return;
-                          const ocrText = await runOpenThaiOcrOnCrop(
-                            pendingManualText.cropImageUrl,
-                            "text"
-                          );
-                          if (ocrText !== null) {
-                            setPendingManualText((prev) =>
-                              prev ? { ...prev, text: ocrText } : null
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={runningOcr}
+                          onClick={async () => {
+                            if (!pendingManualText.cropImageUrl) return;
+                            const ocrText = await runOpenThaiOcrOnCrop(
+                              pendingManualText.cropImageUrl,
+                              "text",
+                              false
                             );
-                          }
-                        }}
-                        className="inline-flex items-center gap-1.5 rounded bg-cyan-700 px-2.5 py-1 font-semibold text-white hover:bg-cyan-800 disabled:opacity-50"
-                      >
-                        {runningOcr ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        ) : (
-                          <FileScan className="w-3.5 h-3.5" />
-                        )}
-                        <span>อ่านด้วย OpenThai OCR {ocrConfig.version}</span>
-                      </button>
+                            if (ocrText !== null) {
+                              setPendingManualText((prev) =>
+                                prev ? { ...prev, text: ocrText } : null
+                              );
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 rounded bg-cyan-700 px-2.5 py-1 font-semibold text-white hover:bg-cyan-800 disabled:opacity-50"
+                        >
+                          {runningOcr ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <FileScan className="w-3.5 h-3.5" />
+                          )}
+                          <span>อ่านข้อความอัตโนมัติ</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={runningOcr}
+                          onClick={async () => {
+                            if (!pendingManualText.cropImageUrl) return;
+                            const ocrText = await runOpenThaiOcrOnCrop(
+                              pendingManualText.cropImageUrl,
+                              "text",
+                              true
+                            );
+                            if (ocrText !== null) {
+                              setPendingManualText((prev) =>
+                                prev ? { ...prev, text: ocrText } : null
+                              );
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 rounded border border-violet-300 bg-violet-50 px-2 py-1 font-semibold text-violet-800 hover:bg-violet-100 disabled:opacity-50"
+                          title="เหมาะสำหรับลายมือเขียนหรือเอกสารหลายภาษา"
+                        >
+                          <span>อ่านลายมือ / หลายภาษา</span>
+                        </button>
+                      </div>
                     </div>
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
@@ -1031,13 +1070,15 @@ export function DocumentViewer({
                     {ocrError && (
                       <div className="flex items-center justify-between rounded bg-rose-50 px-2.5 py-1.5 text-[11px] text-rose-700 border border-rose-200">
                         <span className="truncate">{ocrError}</span>
-                        <button
-                          type="button"
-                          onClick={onOpenOcrSettings}
-                          className="underline font-semibold ml-2 whitespace-nowrap"
-                        >
-                          ตั้งค่า OCR
-                        </button>
+                        {isAdmin && (
+                          <button
+                            type="button"
+                            onClick={onOpenOcrSettings}
+                            className="underline font-semibold ml-2 whitespace-nowrap"
+                          >
+                            ตั้งค่า
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>

@@ -7,29 +7,35 @@ import {
   AlignRight,
   AlertTriangle,
   Bold,
+  BookOpen,
+  BrainCircuit,
   CheckCircle2,
   ClipboardCheck,
+  Coins,
+  Compass,
   Download,
   Eraser,
   FileSpreadsheet,
   FileUp,
+  FolderKanban,
+  GitCompareArrows,
+  Home,
   Italic,
+  MousePointer2,
   Percent,
   RotateCcw,
+  Save,
   Scissors,
+  Settings2,
+  Share2,
   Sigma,
   Sparkles,
   Table2,
   Type,
-  GitCompareArrows,
-  Coins,
   Unlink,
-  MousePointer2,
-  Settings2,
-  Home,
 } from "lucide-react";
 import { CellStyle, SignOffState, SNIP_META, SnipType } from "@/types/datasnipper";
-import { AppIntegrationConfig } from "@/lib/ai-config";
+import { FeatureFlags, hasPermission, UserAccount } from "@/lib/rbac";
 
 export type RibbonTab = "home" | "datasnipper" | "review";
 
@@ -44,6 +50,7 @@ interface ExcelRibbonProps {
   onExportExcel: () => void;
   onOpenDocMatching: () => void;
   onOpenDocuMine: () => void;
+  onOpenSmartAudit: () => void;
   onToggleAuditDrawer: () => void;
   auditDrawerOpen: boolean;
   onResetWorkspace: () => void;
@@ -55,9 +62,18 @@ interface ExcelRibbonProps {
   snipCounts: Record<SnipType, number>;
   signOff: SignOffState;
   isUploading: boolean;
-  integrations: AppIntegrationConfig;
-  onOpenSettings: (tab?: "ai" | "ocr" | "entra") => void;
+  currentUser: UserAccount;
+  featureFlags: FeatureFlags;
+  canEdit: boolean;
+  onOpenSettings: (tab?: "ai" | "ocr" | "entra" | "rbac") => void;
   onShowWelcome: () => void;
+  onOpenSetsDrawer: () => void;
+  onQuickSaveSet: () => void;
+  onOpenShareModal: () => void;
+  onOpenManual: () => void;
+  onStartTour: () => void;
+  smartAnomalyCount: number;
+  collaboratorCount: number;
 }
 
 export function ExcelRibbon({
@@ -71,6 +87,7 @@ export function ExcelRibbon({
   onExportExcel,
   onOpenDocMatching,
   onOpenDocuMine,
+  onOpenSmartAudit,
   onToggleAuditDrawer,
   auditDrawerOpen,
   onResetWorkspace,
@@ -82,12 +99,27 @@ export function ExcelRibbon({
   snipCounts,
   signOff,
   isUploading,
-  integrations,
+  currentUser,
+  featureFlags,
+  canEdit,
   onOpenSettings,
   onShowWelcome,
+  onOpenSetsDrawer,
+  onQuickSaveSet,
+  onOpenShareModal,
+  onOpenManual,
+  onStartTour,
+  smartAnomalyCount,
+  collaboratorCount,
 }: ExcelRibbonProps) {
   const docInputRef = useRef<HTMLInputElement>(null);
   const xlsxInputRef = useRef<HTMLInputElement>(null);
+
+  const isAdmin = hasPermission(currentUser.role, "manage_system_settings");
+  const canRunAi = canEdit && hasPermission(currentUser.role, "run_automation");
+  const canShare =
+    featureFlags.enableCollaboration &&
+    hasPermission(currentUser.role, "share_workpaper");
 
   const totalSnips =
     snipCounts.text +
@@ -117,7 +149,6 @@ export function ExcelRibbon({
 
   return (
     <header className="w-full shrink-0 border-b border-[#D4D4D4] bg-[#F3F2F1]">
-      {/* Hidden File Inputs */}
       <input
         ref={docInputRef}
         type="file"
@@ -145,9 +176,9 @@ export function ExcelRibbon({
         }}
       />
 
-      {/* Top Excel Green Title Bar */}
-      <div className="flex items-center justify-between bg-[#217346] px-3 py-1.5 text-white">
-        <div className="flex items-center gap-2.5 min-w-0">
+      {/* Top Excel Green Title Bar — Lean & Role-Scoped */}
+      <div className="flex items-center justify-between gap-2 bg-[#217346] px-3 py-1.5 text-white">
+        <div className="flex items-center gap-2 min-w-0">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src="/icons/icon-64.png"
@@ -157,53 +188,119 @@ export function ExcelRibbon({
           <span className="truncate text-sm font-semibold tracking-tight">
             {workbookName}
           </span>
-          <span className="hidden sm:inline-flex items-center gap-1 rounded bg-white/15 px-2 py-0.5 text-[11px] font-medium">
-            <Scissors className="w-3 h-3" /> DataSnipper Add-in
-          </span>
+
+          <button
+            type="button"
+            data-tour="sets-button"
+            onClick={onOpenSetsDrawer}
+            className="hidden sm:inline-flex items-center gap-1 rounded bg-white/15 px-2 py-0.5 text-[11px] font-medium hover:bg-white/25 transition"
+            title="จัดการชุดงานของฉัน / สร้างกระดาษทำการเปล่า"
+          >
+            <FolderKanban className="w-3.5 h-3.5" />
+            <span>ชุดงานของฉัน</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onQuickSaveSet}
+            className="hidden md:inline-flex items-center gap-1 rounded bg-white/10 px-2 py-0.5 text-[11px] font-medium hover:bg-white/20 transition"
+            title="บันทึกชุดงานนี้เก็บไว้"
+          >
+            <Save className="w-3.5 h-3.5" />
+            <span>บันทึก</span>
+          </button>
         </div>
 
-        <div className="flex items-center gap-1.5 text-xs">
+        <div className="flex items-center gap-1.5 text-xs shrink-0">
+          {canShare && (
+            <button
+              type="button"
+              data-tour="share-button"
+              onClick={onOpenShareModal}
+              className="inline-flex items-center gap-1 rounded bg-white/15 px-2.5 py-1 text-[11px] font-semibold hover:bg-white/25 transition"
+              title="แชร์ชุดงานให้เพื่อนร่วมทีมทำร่วมกัน"
+            >
+              <Share2 className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">แชร์</span>
+              {collaboratorCount > 0 && (
+                <span className="rounded-full bg-emerald-300/30 px-1.5 text-[10px]">
+                  {collaboratorCount}
+                </span>
+              )}
+            </button>
+          )}
+
           <button
             type="button"
-            onClick={() => onOpenSettings("ai")}
-            className="inline-flex items-center gap-1 rounded bg-white/15 px-2 py-1 text-[11px] font-medium hover:bg-white/25 transition"
-            title="ตั้งค่า AI Provider, OpenThai OCR 2.1.4 และ Microsoft Entra ID"
+            data-tour="manual-button"
+            onClick={onOpenManual}
+            className="inline-flex items-center gap-1 rounded bg-white/12 px-2 py-1 text-[11px] font-medium hover:bg-white/22 transition"
+            title="คู่มือการใช้งาน (User Manual)"
           >
-            <Settings2 className="w-3.5 h-3.5" />
-            <span className="hidden lg:inline">
-              AI: {integrations.ai.provider === "local-heuristic" ? "Local" : integrations.ai.provider} · OCR {integrations.ocr.version}
-            </span>
+            <BookOpen className="w-3.5 h-3.5" />
+            <span className="hidden lg:inline">คู่มือ</span>
           </button>
 
           <button
             type="button"
-            onClick={onShowWelcome}
-            className="inline-flex items-center gap-1 rounded bg-white/10 px-2 py-1 text-[11px] font-medium hover:bg-white/20 transition"
-            title="เปิดหน้า Welcome & Entra ID"
+            onClick={onStartTour}
+            className="inline-flex items-center gap-1 rounded bg-white/12 px-2 py-1 text-[11px] font-medium hover:bg-white/22 transition"
+            title="เริ่มแนะนำการใช้งานทีละขั้นตอน (User Tour)"
           >
-            <Home className="w-3.5 h-3.5" />
+            <Compass className="w-3.5 h-3.5" />
+            <span className="hidden xl:inline">Tour</span>
           </button>
+
+          {/* Admin-only System Settings button — completely hidden from Auditor/Reviewer */}
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => onOpenSettings("ai")}
+              className="inline-flex items-center gap-1 rounded bg-violet-500/30 border border-violet-300/40 px-2 py-1 text-[11px] font-semibold hover:bg-violet-500/45 transition"
+              title="ตั้งค่าระบบ (เฉพาะผู้ดูแลระบบ)"
+            >
+              <Settings2 className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">ตั้งค่าระบบ</span>
+            </button>
+          )}
 
           <button
             type="button"
             onClick={onToggleAuditDrawer}
             className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 text-[11px] font-medium transition ${signOffBadgeColor}`}
-            title="Audit Trail & Reviewer Sign-off"
+            title="ประวัติหลักฐานและการลงนามรับรอง"
           >
             <ClipboardCheck className="w-3.5 h-3.5" />
-            <span>{signOff.status}</span>
-            <span className="rounded bg-black/20 px-1.5 py-0.2 text-[10px]">
-              {totalSnips} snips
+            <span className="hidden sm:inline">{signOff.status}</span>
+            <span className="rounded bg-black/20 px-1.5 text-[10px]">
+              {totalSnips}
             </span>
           </button>
 
           <button
             type="button"
+            data-tour="export-button"
             onClick={onExportExcel}
             className="inline-flex items-center gap-1 rounded bg-white/15 px-2.5 py-1 text-[11px] font-medium hover:bg-white/25 transition"
           >
             <Download className="w-3.5 h-3.5" />
             <span className="hidden md:inline">Export .xlsx</span>
+          </button>
+
+          {/* Current User Profile / Switch Account (Welcome) */}
+          <button
+            type="button"
+            onClick={onShowWelcome}
+            className="inline-flex items-center gap-1.5 rounded-full bg-black/20 pl-1.5 pr-2.5 py-0.5 text-[11px] hover:bg-black/30 transition"
+            title={`${currentUser.displayName} (${currentUser.role}) — คลิกเพื่อสลับบัญชีหรือกลับหน้าแรก`}
+          >
+            <span className="flex h-5 w-5 items-center justify-center rounded-full bg-white/20 text-[10px] font-bold">
+              {currentUser.initials}
+            </span>
+            <span className="hidden xl:inline max-w-[96px] truncate">
+              {currentUser.displayName}
+            </span>
+            <Home className="w-3 h-3 opacity-80" />
           </button>
         </div>
       </div>
@@ -242,6 +339,11 @@ export function ExcelRibbon({
         })}
 
         <div className="ml-auto hidden lg:flex items-center gap-2 pb-1 pr-2 text-[11px] text-white/80">
+          {!canEdit && (
+            <span className="rounded bg-sky-500/30 px-2 py-0.5 text-[10px] font-semibold text-white">
+              โหมดสอบทาน (อ่านและลงนาม)
+            </span>
+          )}
           <span>คีย์ลัด:</span>
           <kbd className="rounded bg-white/15 px-1.5 py-0.5 font-mono text-[10px]">1-5</kbd>
           <span>เลือก Snip</span>
@@ -259,9 +361,9 @@ export function ExcelRibbon({
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  disabled={isUploading}
+                  disabled={isUploading || !canEdit}
                   onClick={() => docInputRef.current?.click()}
-                  className="flex flex-col items-center justify-center rounded px-2.5 py-1 text-slate-700 hover:bg-white hover:shadow-sm border border-transparent hover:border-slate-300 transition disabled:opacity-50"
+                  className="flex flex-col items-center justify-center rounded px-2.5 py-1 text-slate-700 hover:bg-white hover:shadow-sm border border-transparent hover:border-slate-300 transition disabled:opacity-45"
                 >
                   <FileUp className="w-5 h-5 text-[#217346]" />
                   <span className="mt-0.5 text-[11px] font-medium whitespace-nowrap">
@@ -270,8 +372,9 @@ export function ExcelRibbon({
                 </button>
                 <button
                   type="button"
+                  disabled={!canEdit}
                   onClick={() => xlsxInputRef.current?.click()}
-                  className="flex flex-col items-center justify-center rounded px-2.5 py-1 text-slate-700 hover:bg-white hover:shadow-sm border border-transparent hover:border-slate-300 transition"
+                  className="flex flex-col items-center justify-center rounded px-2.5 py-1 text-slate-700 hover:bg-white hover:shadow-sm border border-transparent hover:border-slate-300 transition disabled:opacity-45"
                 >
                   <FileSpreadsheet className="w-5 h-5 text-emerald-700" />
                   <span className="mt-0.5 text-[11px] font-medium whitespace-nowrap">
@@ -283,7 +386,10 @@ export function ExcelRibbon({
             </div>
 
             {/* Group 2: Core 5 Snips */}
-            <div className="flex flex-col justify-between border-r border-[#D4D4D4] pr-3">
+            <div
+              data-tour="snip-tools"
+              className="flex flex-col justify-between border-r border-[#D4D4D4] pr-3"
+            >
               <div className="flex items-center gap-1">
                 <button
                   type="button"
@@ -293,7 +399,7 @@ export function ExcelRibbon({
                       ? "bg-white border-slate-400 text-slate-900 shadow-sm"
                       : "border-transparent text-slate-600 hover:bg-white/80"
                   }`}
-                  title="Cursor Mode (Esc)"
+                  title="โหมดเคอร์เซอร์ปกติ (Esc)"
                 >
                   <MousePointer2 className="w-4 h-4" />
                   <span className="mt-0.5 text-[10px] font-medium">Select</span>
@@ -306,12 +412,13 @@ export function ExcelRibbon({
                     <button
                       key={type}
                       type="button"
+                      disabled={!canEdit}
                       onClick={() => onSelectSnipTool(isActive ? null : type)}
                       style={{
                         borderColor: isActive ? meta.color : "transparent",
                         backgroundColor: isActive ? meta.bgSoft : undefined,
                       }}
-                      className={`group relative flex flex-col items-center justify-center rounded px-2.5 py-1 border-2 transition ${
+                      className={`group relative flex flex-col items-center justify-center rounded px-2.5 py-1 border-2 transition disabled:opacity-45 ${
                         isActive
                           ? "shadow-sm"
                           : "hover:bg-white hover:border-slate-300"
@@ -341,38 +448,67 @@ export function ExcelRibbon({
                 })}
               </div>
               <div className="text-center text-[10px] text-slate-500">
-                Manual Snips (เลือกเซลล์แล้วลากบนเอกสาร)
+                Snips (เลือกเซลล์แล้วลากบนเอกสาร)
               </div>
             </div>
 
-            {/* Group 3: AI & Automation */}
-            <div className="flex flex-col justify-between border-r border-[#D4D4D4] pr-3">
+            {/* Group 3: Intelligent Automation */}
+            <div
+              data-tour="automation-tools"
+              className="flex flex-col justify-between border-r border-[#D4D4D4] pr-3"
+            >
               <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={onOpenDocMatching}
-                  className="flex flex-col items-center justify-center rounded px-2.5 py-1 border border-transparent hover:border-indigo-300 hover:bg-indigo-50/70 text-slate-800 transition"
-                  title="จับคู่รายการใน Excel กับเอกสารทั้งหมดอัตโนมัติ"
-                >
-                  <GitCompareArrows className="w-5 h-5 text-indigo-600" />
-                  <span className="mt-0.5 text-[11px] font-semibold whitespace-nowrap">
-                    Doc Matching
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={onOpenDocuMine}
-                  className="flex flex-col items-center justify-center rounded px-2.5 py-1 border border-transparent hover:border-violet-300 hover:bg-violet-50/70 text-slate-800 transition"
-                  title="DocuMine AI ดึงข้อมูลจากชุดเอกสารอัตโนมัติ"
-                >
-                  <Sparkles className="w-5 h-5 text-violet-600" />
-                  <span className="mt-0.5 text-[11px] font-semibold whitespace-nowrap">
-                    DocuMine AI
-                  </span>
-                </button>
+                {featureFlags.enableDocumentMatching && (
+                  <button
+                    type="button"
+                    disabled={!canRunAi}
+                    onClick={onOpenDocMatching}
+                    className="flex flex-col items-center justify-center rounded px-2.5 py-1 border border-transparent hover:border-indigo-300 hover:bg-indigo-50/70 text-slate-800 transition disabled:opacity-45"
+                    title="จับคู่รายการใน Excel กับเอกสารทั้งหมดอัตโนมัติ"
+                  >
+                    <GitCompareArrows className="w-5 h-5 text-indigo-600" />
+                    <span className="mt-0.5 text-[11px] font-semibold whitespace-nowrap">
+                      Doc Matching
+                    </span>
+                  </button>
+                )}
+
+                {featureFlags.enableDocuMine && (
+                  <button
+                    type="button"
+                    disabled={!canRunAi}
+                    onClick={onOpenDocuMine}
+                    className="flex flex-col items-center justify-center rounded px-2.5 py-1 border border-transparent hover:border-violet-300 hover:bg-violet-50/70 text-slate-800 transition disabled:opacity-45"
+                    title="ดึงข้อมูลสำคัญจากเอกสารหลายไฟล์ลงชีตอัตโนมัติ"
+                  >
+                    <Sparkles className="w-5 h-5 text-violet-600" />
+                    <span className="mt-0.5 text-[11px] font-semibold whitespace-nowrap">
+                      DocuMine
+                    </span>
+                  </button>
+                )}
+
+                {featureFlags.enableSmartAudit && (
+                  <button
+                    type="button"
+                    onClick={onOpenSmartAudit}
+                    className="relative flex flex-col items-center justify-center rounded px-2.5 py-1 border border-transparent hover:border-emerald-300 hover:bg-emerald-50/70 text-slate-800 transition"
+                    title="วิเคราะห์ความเสี่ยง, คำนวณ VAT 7% และ 3-Way Match (GL ↔ ใบแจ้งหนี้ ↔ ธนาคาร)"
+                  >
+                    <BrainCircuit className="w-5 h-5 text-emerald-700" />
+                    <span className="mt-0.5 text-[11px] font-semibold whitespace-nowrap">
+                      Smart Audit
+                    </span>
+                    {smartAnomalyCount > 0 && (
+                      <span className="absolute -top-1 -right-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-600 px-1 text-[9px] font-bold text-white">
+                        {smartAnomalyCount}
+                      </span>
+                    )}
+                  </button>
+                )}
               </div>
               <div className="text-center text-[10px] text-slate-500">
-                AI & Automation
+                Smart Automation
               </div>
             </div>
 
@@ -401,12 +537,12 @@ export function ExcelRibbon({
                 >
                   <RotateCcw className="w-4 h-4" />
                   <span className="mt-1 text-[11px] font-medium whitespace-nowrap">
-                    Reset Demo
+                    ชุดตัวอย่าง
                   </span>
                 </button>
               </div>
               <div className="text-center text-[10px] text-slate-500">
-                Audit & Export
+                Audit &amp; Demo
               </div>
             </div>
           </>
@@ -418,8 +554,9 @@ export function ExcelRibbon({
               <div className="flex items-center gap-1 pt-1">
                 <button
                   type="button"
+                  disabled={!canEdit}
                   onClick={() => onApplyCellStyle({ bold: !activeCellStyle?.bold })}
-                  className={`rounded p-1.5 border ${
+                  className={`rounded p-1.5 border disabled:opacity-40 ${
                     activeCellStyle?.bold
                       ? "bg-emerald-100 border-emerald-400 text-emerald-900"
                       : "border-transparent hover:bg-white"
@@ -430,8 +567,9 @@ export function ExcelRibbon({
                 </button>
                 <button
                   type="button"
+                  disabled={!canEdit}
                   onClick={() => onApplyCellStyle({ italic: !activeCellStyle?.italic })}
-                  className={`rounded p-1.5 border ${
+                  className={`rounded p-1.5 border disabled:opacity-40 ${
                     activeCellStyle?.italic
                       ? "bg-emerald-100 border-emerald-400 text-emerald-900"
                       : "border-transparent hover:bg-white"
@@ -450,8 +588,9 @@ export function ExcelRibbon({
                   <button
                     key={align}
                     type="button"
+                    disabled={!canEdit}
                     onClick={() => onApplyCellStyle({ align })}
-                    className={`rounded p-1.5 border ${
+                    className={`rounded p-1.5 border disabled:opacity-40 ${
                       activeCellStyle?.align === align
                         ? "bg-emerald-100 border-emerald-400 text-emerald-900"
                         : "border-transparent hover:bg-white"
@@ -475,13 +614,14 @@ export function ExcelRibbon({
               <div className="flex items-center gap-1 pt-1">
                 <button
                   type="button"
+                  disabled={!canEdit}
                   onClick={() =>
                     onApplyCellStyle({
                       numFmt: activeCellStyle?.numFmt === "currency" ? "general" : "currency",
                       align: "right",
                     })
                   }
-                  className={`inline-flex items-center gap-1 rounded px-2 py-1 text-xs border ${
+                  className={`inline-flex items-center gap-1 rounded px-2 py-1 text-xs border disabled:opacity-40 ${
                     activeCellStyle?.numFmt === "currency"
                       ? "bg-emerald-100 border-emerald-400 text-emerald-900 font-semibold"
                       : "border-transparent hover:bg-white"
@@ -491,13 +631,14 @@ export function ExcelRibbon({
                 </button>
                 <button
                   type="button"
+                  disabled={!canEdit}
                   onClick={() =>
                     onApplyCellStyle({
                       numFmt: activeCellStyle?.numFmt === "percent" ? "general" : "percent",
                       align: "right",
                     })
                   }
-                  className={`inline-flex items-center gap-1 rounded px-2 py-1 text-xs border ${
+                  className={`inline-flex items-center gap-1 rounded px-2 py-1 text-xs border disabled:opacity-40 ${
                     activeCellStyle?.numFmt === "percent"
                       ? "bg-emerald-100 border-emerald-400 text-emerald-900 font-semibold"
                       : "border-transparent hover:bg-white"
@@ -513,14 +654,15 @@ export function ExcelRibbon({
               <div className="flex items-center gap-1.5 pt-1">
                 <button
                   type="button"
+                  disabled={!canEdit}
                   onClick={onClearSelectedCell}
-                  className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-slate-700 hover:bg-white border border-transparent hover:border-slate-300"
+                  className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-slate-700 hover:bg-white border border-transparent hover:border-slate-300 disabled:opacity-40"
                 >
                   <Eraser className="w-3.5 h-3.5" /> Clear Cell
                 </button>
                 <button
                   type="button"
-                  disabled={!hasSelectedSnip}
+                  disabled={!hasSelectedSnip || !canEdit}
                   onClick={onUnlinkSelectedSnip}
                   className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-rose-700 hover:bg-rose-50 border border-transparent hover:border-rose-300 disabled:opacity-40"
                 >
@@ -533,14 +675,22 @@ export function ExcelRibbon({
         )}
 
         {activeTab === "review" && (
-          <div className="flex items-center gap-3 py-1">
+          <div className="flex flex-wrap items-center gap-2.5 py-1">
             <button
               type="button"
               onClick={onToggleAuditDrawer}
               className="inline-flex items-center gap-2 rounded bg-[#217346] px-3 py-2 text-xs font-semibold text-white hover:bg-[#185C37] transition"
             >
               <ClipboardCheck className="w-4 h-4" />
-              เปิด Audit Trail & ลงนามรับรอง ({totalSnips} รายการ)
+              เปิด Audit Trail &amp; ลงนามรับรอง ({totalSnips} รายการ)
+            </button>
+            <button
+              type="button"
+              onClick={onOpenSmartAudit}
+              className="inline-flex items-center gap-2 rounded border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 transition"
+            >
+              <BrainCircuit className="w-4 h-4 text-emerald-700" />
+              วิเคราะห์ Smart Audit &amp; 3-Way Match
             </button>
             <button
               type="button"
@@ -548,25 +698,8 @@ export function ExcelRibbon({
               className="inline-flex items-center gap-2 rounded border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition"
             >
               <Download className="w-4 h-4 text-[#217346]" />
-              Export Excel (.xlsx) พร้อมชีต Audit_Trail
+              Export Excel (.xlsx)
             </button>
-            <div className="hidden md:flex items-center gap-2 text-xs text-slate-600 pl-2">
-              <span className="inline-flex items-center gap-1 rounded bg-blue-50 px-2 py-0.5 text-blue-700 font-medium">
-                Text: {snipCounts.text}
-              </span>
-              <span className="inline-flex items-center gap-1 rounded bg-violet-50 px-2 py-0.5 text-violet-700 font-medium">
-                Sum: {snipCounts.sum}
-              </span>
-              <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-2 py-0.5 text-emerald-700 font-medium">
-                Validated: {snipCounts.validation}
-              </span>
-              <span className="inline-flex items-center gap-1 rounded bg-rose-50 px-2 py-0.5 text-rose-700 font-medium">
-                Exception: {snipCounts.exception}
-              </span>
-              <span className="inline-flex items-center gap-1 rounded bg-teal-50 px-2 py-0.5 text-teal-700 font-medium">
-                Table: {snipCounts.table}
-              </span>
-            </div>
           </div>
         )}
       </div>

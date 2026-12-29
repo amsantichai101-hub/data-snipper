@@ -25,6 +25,20 @@ import {
 } from "./entra-config";
 import { getDefaultIntegrationConfig } from "./ai-config";
 import { parseDelimitedTextToTable } from "./image-crop";
+import {
+  hasPermission,
+  LOCAL_ACCOUNTS,
+  mapEntraClaimsToAccount,
+} from "./rbac";
+import {
+  canUserEditSet,
+  createBlankWorkspaceState,
+  filterVisibleWorkpaperSets,
+  parseSharedPackage,
+  serializeSharedPackage,
+  WorkpaperSetRecord,
+} from "./workpaper-sets";
+import { runSmartAuditAnalysis } from "./audit-intelligence";
 import { CellData } from "@/types/datasnipper";
 
 describe("Excel Formula Engine", () => {
@@ -243,5 +257,81 @@ describe("Entra ID, OpenThai OCR 2.1.4 & Manual Crop Table Parsing", () => {
     expect(parsed.rows[1][0].text).toBe("กระดาษ A4");
     expect(parsed.rows[1][2].numericValue).toBe(5500);
     expect(parsed.rows[2][2].numericValue).toBe(2350.47);
+  });
+});
+
+describe("RBAC, User-Scoped Sets & Smart Audit Intelligence", () => {
+  it("enforces Admin vs Auditor vs Reviewer permissions and maps Entra claims", () => {
+    expect(hasPermission("admin", "manage_system_settings")).toBe(true);
+    expect(hasPermission("auditor", "manage_system_settings")).toBe(false);
+    expect(hasPermission("reviewer", "manage_system_settings")).toBe(false);
+    expect(hasPermission("reviewer", "sign_off_review")).toBe(true);
+    expect(hasPermission("auditor", "create_snip")).toBe(true);
+
+    const mapped = mapEntraClaimsToAccount({
+      oid: "entra-oid-99",
+      name: "Somchai Audit",
+      preferred_username: "somchai@corp.co.th",
+      roles: ["DataSnipper.Admin"],
+    });
+    expect(mapped.role).toBe("admin");
+    expect(mapped.authProvider).toBe("entra-id");
+  });
+
+  it("isolates workpaper sets by owner/share and round-trips shared packages", () => {
+    const auditor = LOCAL_ACCOUNTS[0];
+    const reviewer = LOCAL_ACCOUNTS[1];
+    const admin = LOCAL_ACCOUNTS[2];
+
+    const blank = createBlankWorkspaceState("Blank_Q2.xlsx", auditor.displayName);
+    expect(blank.documents).toHaveLength(0);
+    expect(Object.keys(blank.sheets[0].cells)).toHaveLength(0);
+
+    const set1: WorkpaperSetRecord = {
+      id: "set-private",
+      name: "Private Auditor Set",
+      ownerId: auditor.id,
+      ownerName: auditor.displayName,
+      updatedAt: new Date().toISOString(),
+      sharedWith: [],
+      state: blank,
+    };
+    const set2: WorkpaperSetRecord = {
+      id: "set-shared",
+      name: "Shared Review Set",
+      ownerId: auditor.id,
+      ownerName: auditor.displayName,
+      updatedAt: new Date().toISOString(),
+      sharedWith: [
+        {
+          userId: reviewer.id,
+          email: reviewer.email,
+          displayName: reviewer.displayName,
+          access: "review",
+          sharedAt: new Date().toISOString(),
+        },
+      ],
+      state: blank,
+    };
+
+    expect(filterVisibleWorkpaperSets([set1, set2], auditor)).toHaveLength(2);
+    expect(filterVisibleWorkpaperSets([set1, set2], reviewer)).toHaveLength(1);
+    expect(filterVisibleWorkpaperSets([set1, set2], admin)).toHaveLength(2);
+    expect(canUserEditSet(set2, reviewer)).toBe(false);
+    expect(canUserEditSet(set2, auditor)).toBe(true);
+
+    const pkg = serializeSharedPackage(set2);
+    const parsed = parseSharedPackage(pkg);
+    expect(parsed?.id).toBe("set-shared");
+  });
+
+  it("runs Smart Audit 3-Way Match and VAT 7% recalculation", () => {
+    const state = createInitialWorkspaceState();
+    const report = runSmartAuditAnalysis(state);
+    expect(report.threeWayRows.length).toBeGreaterThanOrEqual(3);
+    expect(report.threeWayRows[0].status).toBe("3-Way Matched");
+    expect(report.threeWayRows[2].status).toBe("Amount Discrepancy");
+    expect(report.findings.some((f) => f.category === "vat-math" && f.severity === "pass")).toBe(true);
+    expect(report.summary.highCount).toBeGreaterThan(0);
   });
 });
