@@ -14,8 +14,10 @@ body {
   overflow: hidden;
   background-color: #f3f2f1;
   color: #1e293b;
-  font-family: "Segoe UI", "Sarabun", system-ui, -apple-system, sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "SF Pro TH", "Sukhumvit Set", var(--font-apple-thai), "Noto Sans Thai", system-ui, sans-serif;
+  letter-spacing: -0.006em;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
 /* Crisp spreadsheet scrollbars */

@@ -34,6 +34,7 @@ import { DocumentMatchingModal, DocuMineModal } from "./AutomationModals";
 import { AuditTrailDrawer } from "./AuditTrailDrawer";
 import { WelcomeSplash } from "./WelcomeSplash";
 import { SettingsModal, SettingsTab } from "./SettingsModal";
+import { PwaInstallBanner } from "./PwaInstallBanner";
 import {
   AppIntegrationConfig,
   getDefaultIntegrationConfig,
@@ -1057,6 +1058,9 @@ export function DataSnipperWorkspace() {
           {toast}
         </div>
       )}
+
+      {/* PWA Auto Install Prompt */}
+      <PwaInstallBanner />
     </div>
   );
 }

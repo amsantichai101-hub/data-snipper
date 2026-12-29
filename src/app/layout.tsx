@@ -1,5 +1,13 @@
 import type { Metadata, Viewport } from "next";
+import { Noto_Sans_Thai } from "next/font/google";
 import "./globals.css";
+
+const notoSansThai = Noto_Sans_Thai({
+  subsets: ["thai", "latin"],
+  weight: ["300", "400", "500", "600", "700"],
+  variable: "--font-apple-thai",
+  display: "swap",
+});
 
 export const metadata: Metadata = {
   title: "DataSnipper for Excel — Audit & Finance Simulator",
@@ -32,8 +40,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="th">
-      <body className="h-screen w-screen overflow-hidden select-none">
+    <html lang="th" className={notoSansThai.variable}>
+      <body className="h-screen w-screen overflow-hidden select-none font-sans">
         {children}
       </body>
     </html>
