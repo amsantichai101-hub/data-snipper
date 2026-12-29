@@ -18,6 +18,13 @@ import {
 } from "./matching-engine";
 import { createInitialWorkspaceState } from "./sample-data";
 import { exportWorkbookToBuffer, importXlsxBufferToSheets } from "./xlsx-io";
+import {
+  buildEntraAuthorizeUrl,
+  getDefaultEntraConfig,
+  validateEntraConfig,
+} from "./entra-config";
+import { getDefaultIntegrationConfig } from "./ai-config";
+import { parseDelimitedTextToTable } from "./image-crop";
 import { CellData } from "@/types/datasnipper";
 
 describe("Excel Formula Engine", () => {
@@ -180,5 +187,61 @@ describe("XLSX Export & Import Round-Trip", () => {
     expect(imported[0].name).toBe("Testing Sample");
     expect(imported[0].cells.A2.raw).toBe("INV-2026-001");
     expect(imported[0].cells.D7.raw).toBe("=SUM(D2:D5)");
+  });
+});
+
+describe("Entra ID, OpenThai OCR 2.1.4 & Manual Crop Table Parsing", () => {
+  it("keeps Microsoft Entra ID disabled by default and builds valid OAuth2 PKCE URL", () => {
+    const def = getDefaultEntraConfig();
+    expect(def.enabled).toBe(false);
+    expect(validateEntraConfig(def).ready).toBe(false);
+
+    const configured = {
+      ...def,
+      enabled: true,
+      tenantId: "contoso-tenant-id",
+      clientId: "app-client-123",
+      redirectUri: "http://localhost:3050/api/auth/callback/entra",
+    };
+    expect(validateEntraConfig(configured).ready).toBe(true);
+    const url = buildEntraAuthorizeUrl(configured, {
+      state: "st-1",
+      codeChallenge: "ch-abc",
+    });
+    expect(url).toContain("https://login.microsoftonline.com/contoso-tenant-id/oauth2/v2.0/authorize");
+    expect(url).toContain("client_id=app-client-123");
+    expect(url).toContain("code_challenge_method=S256");
+  });
+
+  it("initializes OpenThai OCR 2.1.4 defaults and includes a no-text-layer Thai scan sample", () => {
+    const cfg = getDefaultIntegrationConfig();
+    expect(cfg.ocr.version).toBe("2.1.4");
+    expect(cfg.ocr.language).toBe("th+en");
+    expect(cfg.entra.enabled).toBe(false);
+
+    const state = createInitialWorkspaceState();
+    const scanDoc = state.documents.find((d) => d.id === "doc-scan-thai-001");
+    expect(scanDoc).toBeDefined();
+    expect(scanDoc?.pages[0].tokens.length).toBe(0);
+    expect(scanDoc?.pages[0].imageDataUrl).toContain("data:image/svg+xml");
+  });
+
+  it("parses OpenThai OCR Markdown/TSV table output into linked cells", () => {
+    const md = [
+      "| รายการสินค้า | จำนวน | จำนวนเงิน |",
+      "|---|---|---|",
+      "| กระดาษ A4 | 10 | 5,500.00 |",
+      "| หมึกพิมพ์ | 1 | 2,350.47 |",
+    ].join("\n");
+    const parsed = parseDelimitedTextToTable(md, {
+      x: 0.1,
+      y: 0.3,
+      width: 0.8,
+      height: 0.24,
+    });
+    expect(parsed.rows).toHaveLength(3);
+    expect(parsed.rows[1][0].text).toBe("กระดาษ A4");
+    expect(parsed.rows[1][2].numericValue).toBe(5500);
+    expect(parsed.rows[2][2].numericValue).toBe(2350.47);
   });
 });

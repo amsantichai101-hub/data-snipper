@@ -10,7 +10,11 @@ import {
   X,
   Play,
   Plus,
+  Loader2,
+  Settings2,
 } from "lucide-react";
+import { AIConfig, AI_PROVIDER_PRESETS } from "@/lib/ai-config";
+import { parseLocaleNumber } from "@/lib/formula";
 import {
   AuditDocument,
   DocuMineFieldDef,
@@ -303,6 +307,8 @@ interface DocuMineModalProps {
   open: boolean;
   onClose: () => void;
   documents: AuditDocument[];
+  aiConfig: AIConfig;
+  onOpenAiSettings: () => void;
   onApplyExtraction: (
     fields: DocuMineFieldDef[],
     rows: DocuMineRowResult[]
@@ -313,6 +319,8 @@ export function DocuMineModal({
   open,
   onClose,
   documents,
+  aiConfig,
+  onOpenAiSettings,
   onApplyExtraction,
 }: DocuMineModalProps) {
   const [fields, setFields] = useState<DocuMineFieldDef[]>(
@@ -324,6 +332,8 @@ export function DocuMineModal({
   const [newFieldName, setNewFieldName] = useState("");
   const [newFieldKeywords, setNewFieldKeywords] = useState("");
   const [rows, setRows] = useState<DocuMineRowResult[] | null>(null);
+  const [runningAi, setRunningAi] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
 
   if (!open) return null;
 
@@ -353,9 +363,92 @@ export function DocuMineModal({
     setNewFieldKeywords("");
   };
 
-  const handleRun = () => {
+  const handleRun = async () => {
     const targetDocs = documents.filter((d) => selectedDocIds.includes(d.id));
-    setRows(runDocuMineExtraction(targetDocs, fields));
+    setAiError(null);
+
+    if (aiConfig.provider === "local-heuristic") {
+      setRows(runDocuMineExtraction(targetDocs, fields));
+      return;
+    }
+
+    setRunningAi(true);
+    try {
+      const localBaseline = runDocuMineExtraction(targetDocs, fields);
+      const enriched: DocuMineRowResult[] = [];
+
+      for (let i = 0; i < targetDocs.length; i++) {
+        const doc = targetDocs[i];
+        const baseRow = localBaseline[i];
+        const page = doc.pages[0];
+        const fullText = page?.tokens.map((t) => t.text).join(" ") ?? "";
+
+        if (!fullText.trim()) {
+          enriched.push(baseRow);
+          continue;
+        }
+
+        const res = await fetch("/api/ai/extract", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "extract",
+            config: aiConfig,
+            documentName: doc.name,
+            documentText: fullText,
+            fields: fields.map((f) => ({ id: f.id, name: f.name, kind: f.kind })),
+          }),
+        });
+
+        const json = (await res.json()) as {
+          ok?: boolean;
+          extracted?: Record<string, string>;
+          error?: string;
+        };
+
+        if (!json.ok || !json.extracted) {
+          throw new Error(json.error || `AI extraction failed for ${doc.name}`);
+        }
+
+        const values: DocuMineRowResult["values"] = { ...baseRow.values };
+        for (const f of fields) {
+          const aiVal = (json.extracted[f.id] ?? "").trim();
+          if (!aiVal) continue;
+          // Locate exact bounding box on the page matching the AI-extracted string
+          const matchingToken = page?.tokens.find(
+            (t) =>
+              t.text.toLowerCase().includes(aiVal.toLowerCase()) ||
+              aiVal.toLowerCase().includes(t.text.toLowerCase())
+          );
+          values[f.id] = {
+            text: aiVal,
+            numericValue: parseLocaleNumber(aiVal),
+            confidence: 0.96,
+            region: matchingToken
+              ? {
+                  id: `dmine-ai-${doc.id}-${f.id}`,
+                  documentId: doc.id,
+                  pageIndex: page.pageIndex,
+                  rect: matchingToken.rect,
+                  extractedText: aiVal,
+                  numericValue: parseLocaleNumber(aiVal),
+                }
+              : baseRow.values[f.id]?.region ?? null,
+          };
+        }
+
+        enriched.push({ ...baseRow, values });
+      }
+
+      setRows(enriched);
+    } catch (err) {
+      setAiError(
+        `${err instanceof Error ? err.message : "AI call failed"} — แสดงผลจาก Local Heuristic แทน`
+      );
+      setRows(runDocuMineExtraction(targetDocs, fields));
+    } finally {
+      setRunningAi(false);
+    }
   };
 
   return (
@@ -456,16 +549,47 @@ export function DocuMineModal({
             </div>
           </div>
 
-          <div className="flex justify-end">
-            <button
-              type="button"
-              onClick={handleRun}
-              className="inline-flex items-center gap-1.5 rounded bg-violet-600 px-4 py-1.5 font-semibold text-white hover:bg-violet-700"
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              สแกนและดึงข้อมูลด้วย DocuMine
-            </button>
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-violet-200 bg-violet-50/70 px-3 py-2">
+            <div className="flex items-center gap-2">
+              <span className="font-semibold text-violet-900">
+                AI Engine: {AI_PROVIDER_PRESETS[aiConfig.provider].label}
+              </span>
+              {aiConfig.provider !== "local-heuristic" && (
+                <span className="rounded bg-white px-1.5 py-0.5 font-mono text-[10px] text-violet-800 border border-violet-200">
+                  {aiConfig.model}
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onOpenAiSettings}
+                className="inline-flex items-center gap-1 rounded border border-violet-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-violet-800 hover:bg-violet-100"
+              >
+                <Settings2 className="w-3 h-3" />
+                <span>เปลี่ยน AI Provider / API Key</span>
+              </button>
+              <button
+                type="button"
+                disabled={runningAi}
+                onClick={handleRun}
+                className="inline-flex items-center gap-1.5 rounded bg-violet-600 px-4 py-1.5 font-semibold text-white hover:bg-violet-700 disabled:opacity-50"
+              >
+                {runningAi ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="w-3.5 h-3.5" />
+                )}
+                <span>{runningAi ? "กำลังสแกน..." : "สแกนและดึงข้อมูลด้วย DocuMine"}</span>
+              </button>
+            </div>
           </div>
+
+          {aiError && (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
+              {aiError}
+            </div>
+          )}
 
           {rows && (
             <div className="overflow-x-auto rounded-lg border border-slate-200">

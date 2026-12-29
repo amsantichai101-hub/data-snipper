@@ -263,6 +263,70 @@ function buildBankStatementDocument(): AuditDocument {
   };
 }
 
+function buildScannedThaiReceiptDocument(): AuditDocument {
+  // Embedded crisp SVG-as-image with ZERO text tokens to demonstrate
+  // freehand manual crop + OpenThai OCR 2.1.4 when a document has NO text layer.
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="794" height="1123" viewBox="0 0 794 1123">
+    <rect width="794" height="1123" fill="#FAF8F3"/>
+    <rect x="48" y="44" width="698" height="1035" rx="8" fill="#FFFFFF" stroke="#D6D3CD" stroke-width="2"/>
+    <rect x="48" y="44" width="698" height="14" fill="#0F766E"/>
+    <g font-family="Segoe UI, Tahoma, sans-serif" fill="#1E293B">
+      <text x="86" y="114" font-size="24" font-weight="700" fill="#0F766E">บริษัท สยามออฟฟิศ ซัพพลาย จำกัด (สำเนาสแกน)</text>
+      <text x="86" y="144" font-size="14" fill="#64748B">ใบเสร็จรับเงิน / ใบกำกับภาษีอย่างย่อ (Scanned Image · No Text Layer)</text>
+      <text x="86" y="172" font-size="14" fill="#475569">เลขประจำตัวผู้เสียภาษี: 0105560012948</text>
+      <line x1="86" y1="196" x2="708" y2="196" stroke="#CBD5E1" stroke-width="1.5" stroke-dasharray="6 4"/>
+      <text x="86" y="232" font-size="15" font-weight="600">เลขที่ใบเสร็จ: REC-2026-089</text>
+      <text x="456" y="232" font-size="15" font-weight="600">วันที่: 25/03/2026</text>
+      <text x="86" y="262" font-size="14" fill="#475569">ผู้ซื้อ: บริษัท เอเพ็กซ์ ไฟแนนเชียล กรุ๊ป จำกัด (มหาชน)</text>
+      <rect x="86" y="294" width="622" height="40" fill="#F1F5F9"/>
+      <text x="102" y="320" font-size="14" font-weight="700">รายการสินค้า</text>
+      <text x="440" y="320" font-size="14" font-weight="700">จำนวน</text>
+      <text x="580" y="320" font-size="14" font-weight="700">จำนวนเงิน (บาท)</text>
+      <text x="102" y="372" font-size="15">1. กระดาษถ่ายเอกสาร A4 Double A (กล่อง)</text>
+      <text x="452" y="372" font-size="15">10</text>
+      <text x="595" y="372" font-size="15" font-family="Consolas, monospace">5,500.00</text>
+      <line x1="86" y1="392" x2="708" y2="392" stroke="#E2E8F0"/>
+      <text x="102" y="432" font-size="15">2. หมึกพิมพ์เลเซอร์สีดำ HP 76A</text>
+      <text x="456" y="432" font-size="15">1</text>
+      <text x="595" y="432" font-size="15" font-family="Consolas, monospace">2,350.47</text>
+      <line x1="86" y1="454" x2="708" y2="454" stroke="#E2E8F0"/>
+      <rect x="410" y="492" width="298" height="142" rx="8" fill="#F8FAFC" stroke="#CBD5E1"/>
+      <text x="432" y="528" font-size="15" fill="#475569">ยอดก่อนภาษี:</text>
+      <text x="585" y="528" font-size="15" font-family="Consolas, monospace">7,850.47</text>
+      <text x="432" y="564" font-size="15" fill="#475569">ภาษีมูลค่าเพิ่ม 7%:</text>
+      <text x="595" y="564" font-size="15" font-family="Consolas, monospace">549.53</text>
+      <line x1="430" y1="584" x2="688" y2="584" stroke="#94A3B8"/>
+      <text x="432" y="618" font-size="18" font-weight="700" fill="#0F172A">รวมสุทธิ:</text>
+      <text x="572" y="618" font-size="19" font-weight="700" font-family="Consolas, monospace" fill="#0F766E">8,400.00</text>
+      <g transform="rotate(-8 230 570)">
+        <rect x="108" y="524" width="224" height="72" rx="10" fill="none" stroke="#DC2626" stroke-width="3.5" opacity="0.72"/>
+        <text x="132" y="564" font-size="22" font-weight="700" fill="#DC2626" opacity="0.78">ชำระเงินแล้ว / PAID</text>
+        <text x="152" y="584" font-size="12" fill="#DC2626" opacity="0.78">25 MAR 2026 · CASH/QR</text>
+      </g>
+      <text x="86" y="720" font-size="13" fill="#64748B">หมายเหตุ: เอกสารตัวอย่างนี้เป็นภาพสแกนที่ไม่มี Text Layer — เลือก Snip 1-5 แล้วลากครอบเองเพื่อสแกนด้วย OpenThai OCR 2.1.4 หรือกรอกค่าเองได้ทันที</text>
+    </g>
+  </svg>`;
+
+  const imageDataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+
+  return {
+    id: "doc-scan-thai-001",
+    name: "Scan_Receipt_Thai_NoTextLayer.png",
+    category: "receipt",
+    mimeType: "image/png",
+    uploadedAt: "2026-03-31T09:10:00.000Z",
+    pages: [
+      {
+        pageIndex: 0,
+        width: 794,
+        height: 1123,
+        imageDataUrl,
+        tokens: [],
+      },
+    ],
+  };
+}
+
 export function createSampleDocuments(): AuditDocument[] {
   const inv1 = buildInvoiceDocument({
     id: "doc-inv-001",
@@ -332,7 +396,8 @@ export function createSampleDocuments(): AuditDocument[] {
   });
 
   const bank = buildBankStatementDocument();
-  return [inv1, inv2, inv3, bank];
+  const scannedThai = buildScannedThaiReceiptDocument();
+  return [inv1, inv2, inv3, bank, scannedThai];
 }
 
 export function createInitialWorkspaceState(): WorkspaceState {

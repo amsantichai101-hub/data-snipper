@@ -4,10 +4,14 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronLeft,
   ChevronRight,
+  Crop,
   Eye,
+  FileScan,
   FileText,
   FileUp,
+  Loader2,
   Search,
+  Settings2,
   Trash2,
   ZoomIn,
   ZoomOut,
@@ -27,6 +31,12 @@ import {
   normalizeRect,
   TableExtractionResult,
 } from "@/lib/snip-engine";
+import {
+  cropRegionFromDataUrl,
+  parseDelimitedTextToTable,
+} from "@/lib/image-crop";
+import { OpenThaiOcrConfig } from "@/lib/ai-config";
+import { parseLocaleNumber } from "@/lib/formula";
 
 interface DocumentViewerProps {
   documents: AuditDocument[];
@@ -39,6 +49,8 @@ interface DocumentViewerProps {
   selectedCell: string;
   snips: SnipLink[];
   activeSnipId: string | null;
+  ocrConfig: OpenThaiOcrConfig;
+  onOpenOcrSettings: () => void;
   onCreateSnipFromRect: (
     type: SnipType,
     documentId: string,
@@ -69,6 +81,8 @@ export function DocumentViewer({
   selectedCell,
   snips,
   activeSnipId,
+  ocrConfig,
+  onOpenOcrSettings,
   onCreateSnipFromRect,
   onApplyTableSnip,
   onSelectSnipFromDocument,
@@ -77,6 +91,7 @@ export function DocumentViewer({
 }: DocumentViewerProps) {
   const [zoom, setZoom] = useState(0.68);
   const [showOcrBoxes, setShowOcrBoxes] = useState(false);
+  const [forceManualCrop, setForceManualCrop] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [dragState, setDragState] = useState<{
     startX: number;
@@ -90,12 +105,20 @@ export function DocumentViewer({
     rect: NormalizedRect;
     text: string;
     note: string;
+    cropImageUrl?: string;
+    noTextLayer: boolean;
   } | null>(null);
 
   const [pendingTable, setPendingTable] = useState<{
     rect: NormalizedRect;
     result: TableExtractionResult;
+    cropImageUrl?: string;
+    manualRawText?: string;
+    noTextLayer: boolean;
   } | null>(null);
+
+  const [runningOcr, setRunningOcr] = useState(false);
+  const [ocrError, setOcrError] = useState<string | null>(null);
 
   const pageStageRef = useRef<HTMLDivElement>(null);
   const scrollWrapRef = useRef<HTMLDivElement>(null);
@@ -108,6 +131,8 @@ export function DocumentViewer({
 
   const activePage =
     activeDoc?.pages[activePageIndex] ?? activeDoc?.pages[0] ?? null;
+
+  const pageHasNoTextLayer = (activePage?.tokens.length ?? 0) === 0;
 
   const pageSnipRegions = useMemo(() => {
     if (!activeDoc) return [];
@@ -146,7 +171,6 @@ export function DocumentViewer({
     [snips, activeSnipId]
   );
 
-  // Auto-scroll to focused snip region when activeSnipId changes
   useEffect(() => {
     if (!activeSnipId || !scrollWrapRef.current) return;
     const el = scrollWrapRef.current.querySelector(
@@ -177,6 +201,43 @@ export function DocumentViewer({
     };
   };
 
+  const runOpenThaiOcrOnCrop = async (
+    cropUrl: string,
+    task: "text" | "table"
+  ): Promise<string | null> => {
+    setRunningOcr(true);
+    setOcrError(null);
+    try {
+      const res = await fetch("/api/ocr", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "ocr",
+          config: ocrConfig,
+          imageDataUrl: cropUrl,
+          task,
+        }),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        text?: string;
+        error?: string;
+      };
+      if (!json.ok) {
+        setOcrError(json.error || "OpenThai OCR ไม่สามารถอ่านภาพได้");
+        return null;
+      }
+      return json.text ?? "";
+    } catch (err) {
+      setOcrError(
+        err instanceof Error ? err.message : "เชื่อมต่อ OpenThai OCR ไม่สำเร็จ"
+      );
+      return null;
+    } finally {
+      setRunningOcr(false);
+    }
+  };
+
   const handleStageMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!activeSnipTool || e.button !== 0 || !activePage) return;
     e.preventDefault();
@@ -190,27 +251,93 @@ export function DocumentViewer({
     setDragState((prev) => (prev ? { ...prev, currX: pt.x, currY: pt.y } : null));
   };
 
-  const finalizeSelectionRect = (rect: NormalizedRect) => {
+  const finalizeSelectionRect = async (rect: NormalizedRect) => {
     if (!activeSnipTool || !activeDoc || !activePage) return;
+    setOcrError(null);
 
+    const cropPreview = activePage.imageDataUrl
+      ? await cropRegionFromDataUrl(activePage.imageDataUrl, rect).catch(
+          () => undefined
+        )
+      : undefined;
+
+    // TABLE SNIP
     if (activeSnipTool === "table") {
-      const result = extractTableInRect(activePage, rect);
+      const result = forceManualCrop
+        ? { rows: [], columnBreaks: [] }
+        : extractTableInRect(activePage, rect);
+
       if (result.rows.length > 0) {
-        setPendingTable({ rect, result });
+        setPendingTable({
+          rect,
+          result,
+          cropImageUrl: cropPreview,
+          noTextLayer: false,
+        });
+        return;
+      }
+
+      // No text layer or manual crop table -> open Manual Crop + OpenThai OCR Table dialog!
+      setPendingTable({
+        rect,
+        result: { rows: [], columnBreaks: [] },
+        cropImageUrl: cropPreview,
+        manualRawText: "",
+        noTextLayer: true,
+      });
+
+      if (
+        cropPreview &&
+        ocrConfig.enabled &&
+        ocrConfig.autoRunOnNoTextLayer
+      ) {
+        const text = await runOpenThaiOcrOnCrop(cropPreview, "table");
+        if (text) {
+          setPendingTable((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  manualRawText: text,
+                  result: parseDelimitedTextToTable(text, prev.rect),
+                }
+              : null
+          );
+        }
       }
       return;
     }
 
-    const extracted = extractTextInRect(activePage, rect, 0.2);
+    // TEXT / SUM / VALIDATION / EXCEPTION SNIP
+    const extracted = forceManualCrop
+      ? { text: "", tokens: [], numericValue: null, tightRect: rect }
+      : extractTextInRect(activePage, rect, 0.2);
 
-    // If image/scanned doc has no embedded text tokens, or user chose Exception Snip, let user review/enter value or note cleanly
+    // No text layer OR empty region OR forceManualCrop -> Freehand Crop + OpenThai OCR modal!
     if (!extracted.text) {
       setPendingManualText({
         type: activeSnipTool,
         rect,
         text: "",
-        note: activeSnipTool === "exception" ? "Discrepancy noted on source document" : "",
+        note:
+          activeSnipTool === "exception"
+            ? "Discrepancy noted on source document"
+            : "",
+        cropImageUrl: cropPreview,
+        noTextLayer: true,
       });
+
+      if (
+        cropPreview &&
+        ocrConfig.enabled &&
+        ocrConfig.autoRunOnNoTextLayer
+      ) {
+        const ocrText = await runOpenThaiOcrOnCrop(cropPreview, "text");
+        if (ocrText !== null) {
+          setPendingManualText((prev) =>
+            prev ? { ...prev, text: ocrText } : null
+          );
+        }
+      }
       return;
     }
 
@@ -220,6 +347,8 @@ export function DocumentViewer({
         rect: extracted.tightRect,
         text: extracted.text,
         note: "Amount/detail differs from workpaper",
+        cropImageUrl: cropPreview,
+        noTextLayer: false,
       });
       return;
     }
@@ -248,7 +377,6 @@ export function DocumentViewer({
     );
     setDragState(null);
 
-    // Tiny click (< 0.008) -> click-to-snip nearest token under cursor!
     if (rect.width < 0.008 && rect.height < 0.008) {
       const hitToken = activePage.tokens.find(
         (t) =>
@@ -257,13 +385,13 @@ export function DocumentViewer({
           dragState.currY >= t.rect.y - 0.006 &&
           dragState.currY <= t.rect.y + t.rect.height + 0.006
       );
-      if (hitToken && activeSnipTool !== "table") {
-        finalizeSelectionRect(hitToken.rect);
+      if (hitToken && activeSnipTool !== "table" && !forceManualCrop) {
+        void finalizeSelectionRect(hitToken.rect);
       }
       return;
     }
 
-    finalizeSelectionRect(rect);
+    void finalizeSelectionRect(rect);
   };
 
   const activeDragRect = dragState
@@ -275,8 +403,8 @@ export function DocumentViewer({
       )
     : null;
 
-  const pageWidthPx = activePage ? Math.round(activePage.width * zoom) : 730;
-  const pageHeightPx = activePage ? Math.round(activePage.height * zoom) : 1030;
+  const pageWidthPx = activePage ? Math.round(activePage.width * zoom) : 540;
+  const pageHeightPx = activePage ? Math.round(activePage.height * zoom) : 764;
 
   return (
     <div className="flex h-full flex-col bg-[#E9ECEF] min-w-0">
@@ -299,6 +427,7 @@ export function DocumentViewer({
         {documents.map((doc) => {
           const isActive = doc.id === activeDoc?.id;
           const count = docSnipCountMap.get(doc.id) ?? 0;
+          const isImageOnly = (doc.pages[0]?.tokens.length ?? 0) === 0;
           return (
             <button
               key={doc.id}
@@ -310,11 +439,19 @@ export function DocumentViewer({
                   : "border-transparent text-slate-600 hover:bg-white/70"
               }`}
             >
-              <FileText
-                className={`w-3.5 h-3.5 ${
-                  isActive ? "text-[#217346]" : "text-slate-400"
-                }`}
-              />
+              {isImageOnly ? (
+                <FileScan
+                  className={`w-3.5 h-3.5 ${
+                    isActive ? "text-cyan-700" : "text-cyan-600/70"
+                  }`}
+                />
+              ) : (
+                <FileText
+                  className={`w-3.5 h-3.5 ${
+                    isActive ? "text-[#217346]" : "text-slate-400"
+                  }`}
+                />
+              )}
               <span className="max-w-[165px] truncate">{doc.name}</span>
               {count > 0 && (
                 <span className="rounded-full bg-emerald-100 px-1.5 text-[10px] font-bold text-emerald-800">
@@ -339,7 +476,6 @@ export function DocumentViewer({
       {/* Viewer Controls Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#D4D4D4] bg-white px-3 py-1.5 text-xs">
         <div className="flex items-center gap-1.5">
-          {/* Pagination */}
           <button
             type="button"
             disabled={!activeDoc || activePageIndex <= 0}
@@ -366,10 +502,11 @@ export function DocumentViewer({
 
           <div className="mx-1 h-4 w-[1px] bg-slate-200" />
 
-          {/* Zoom */}
           <button
             type="button"
-            onClick={() => setZoom((z) => Math.max(0.55, Math.round((z - 0.1) * 100) / 100))}
+            onClick={() =>
+              setZoom((z) => Math.max(0.45, Math.round((z - 0.1) * 100) / 100))
+            }
             className="rounded border border-slate-200 p-1 hover:bg-slate-100"
             title="Zoom Out"
           >
@@ -380,7 +517,9 @@ export function DocumentViewer({
           </span>
           <button
             type="button"
-            onClick={() => setZoom((z) => Math.min(1.6, Math.round((z + 0.1) * 100) / 100))}
+            onClick={() =>
+              setZoom((z) => Math.min(1.6, Math.round((z + 0.1) * 100) / 100))
+            }
             className="rounded border border-slate-200 p-1 hover:bg-slate-100"
             title="Zoom In"
           >
@@ -388,18 +527,31 @@ export function DocumentViewer({
           </button>
         </div>
 
-        <div className="flex items-center gap-2">
-          {/* Search in document */}
+        <div className="flex items-center gap-1.5">
           <div className="relative">
             <Search className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 w-3 h-3 text-slate-400" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="ค้นหาในเอกสาร..."
-              className="h-6 w-36 rounded border border-slate-200 pl-6 pr-2 text-[11px] focus:border-[#217346] focus:outline-none"
+              placeholder="ค้นหา..."
+              className="h-6 w-28 rounded border border-slate-200 pl-6 pr-2 text-[11px] focus:border-[#217346] focus:outline-none"
             />
           </div>
+
+          <button
+            type="button"
+            onClick={() => setForceManualCrop((v) => !v)}
+            className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium transition ${
+              forceManualCrop || pageHasNoTextLayer
+                ? "bg-cyan-50 border-cyan-500 text-cyan-800"
+                : "border-slate-200 text-slate-600 hover:bg-slate-50"
+            }`}
+            title="โหมดลากครอบภาพเอง (Manual Crop + OpenThai OCR 2.1.4) สำหรับเอกสารไม่มี Text Layer หรือตราประทับ"
+          >
+            <Crop className="w-3 h-3" />
+            <span>Manual Crop</span>
+          </button>
 
           <button
             type="button"
@@ -409,13 +561,37 @@ export function DocumentViewer({
                 ? "bg-blue-50 border-blue-400 text-blue-700"
                 : "border-slate-200 text-slate-600 hover:bg-slate-50"
             }`}
-            title="แสดงกรอบข้อความ OCR ที่สามารถคลิกหรือลาก Snip ได้"
+            title="แสดงกรอบข้อความ OCR ที่มีในเอกสาร"
           >
             <Eye className="w-3 h-3" />
-            <span>OCR Layer</span>
+            <span>Text Layer</span>
           </button>
         </div>
       </div>
+
+      {/* No Text Layer Info Strip */}
+      {(pageHasNoTextLayer || forceManualCrop) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-cyan-200 bg-cyan-50 px-3 py-1 text-[11px] text-cyan-950">
+          <div className="flex items-center gap-1.5">
+            <FileScan className="w-3.5 h-3.5 text-cyan-700 shrink-0" />
+            <span>
+              {pageHasNoTextLayer
+                ? "เอกสารภาพสแกน (ไม่มี Text Layer)"
+                : "เปิดโหมดลากครอบภาพเอง (Manual Crop)"}{" "}
+              — เลือก Snip (1-5) แล้วลากครอบพื้นที่เองเพื่อส่งอ่านด้วย{" "}
+              <strong>OpenThai OCR {ocrConfig.version}</strong> หรือกรอกค่าเอง
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenOcrSettings}
+            className="inline-flex items-center gap-1 rounded bg-white border border-cyan-300 px-2 py-0.5 text-[10px] font-semibold text-cyan-800 hover:bg-cyan-100"
+          >
+            <Settings2 className="w-3 h-3" />
+            <span>ตั้งค่า OpenThai OCR</span>
+          </button>
+        </div>
+      )}
 
       {/* Scrollable Page Stage */}
       <div
@@ -435,7 +611,6 @@ export function DocumentViewer({
             }}
             className="relative mx-auto shrink-0 bg-white shadow-lg border border-slate-300 select-none overflow-hidden"
           >
-            {/* Case A: Uploaded PDF or Image rendered backdrop */}
             {activePage.imageDataUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
@@ -445,15 +620,12 @@ export function DocumentViewer({
                 className="pointer-events-none h-full w-full object-contain"
               />
             ) : (
-              /* Case B: Built-in Crisp Vector Audit Document */
               <div className="pointer-events-none absolute inset-0">
-                {/* Top accent ribbon */}
                 <div
                   style={{ backgroundColor: activePage.accentColor ?? "#1D4ED8" }}
                   className="absolute left-0 top-0 h-2.5 w-full"
                 />
 
-                {/* Structural boxes */}
                 {activePage.boxes?.map((box, idx) => (
                   <div
                     key={idx}
@@ -470,7 +642,6 @@ export function DocumentViewer({
                   />
                 ))}
 
-                {/* Divider lines */}
                 <svg
                   viewBox="0 0 100 100"
                   preserveAspectRatio="none"
@@ -489,7 +660,6 @@ export function DocumentViewer({
                   ))}
                 </svg>
 
-                {/* Positioned vector text tokens */}
                 {activePage.tokens.map((tok) => {
                   const fontSize =
                     tok.role === "title"
@@ -548,7 +718,6 @@ export function DocumentViewer({
               </div>
             )}
 
-            {/* Optional OCR Layer Overlay (works on both sample docs & real uploaded PDFs) */}
             {(showOcrBoxes || (activePage.imageDataUrl && searchMatches.size > 0)) &&
               activePage.tokens.map((tok) => {
                 const isHit = searchMatches.has(tok.id);
@@ -573,7 +742,6 @@ export function DocumentViewer({
                 );
               })}
 
-            {/* Existing Snip Highlights on this page */}
             {pageSnipRegions.map(({ snip, regionIndex, rect }) => {
               const meta = SNIP_META[snip.type];
               const isFocused = snip.id === activeSnipId;
@@ -609,15 +777,12 @@ export function DocumentViewer({
                   >
                     <span>{meta.badgeText}</span>
                     <span>{snip.cellKey}</span>
-                    {snip.regions.length > 1 && (
-                      <span>#{regionIndex + 1}</span>
-                    )}
+                    {snip.regions.length > 1 && <span>#{regionIndex + 1}</span>}
                   </span>
                 </button>
               );
             })}
 
-            {/* Active Rubber-band Drag Rectangle */}
             {activeDragRect && activeSnipTool && (
               <div
                 style={{
@@ -638,15 +803,13 @@ export function DocumentViewer({
           </div>
         )}
 
-        {/* Table Snip Preview Popover */}
+        {/* TABLE SNIP PREVIEW / MANUAL CROP TABLE + OPENTHAI OCR MODAL */}
         {pendingTable && activeDoc && activePage && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
-            <div className="w-full max-w-2xl rounded-xl border border-slate-200 bg-white shadow-2xl overflow-hidden">
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4">
+            <div className="flex max-h-[88vh] w-full max-w-2xl flex-col rounded-xl border border-slate-200 bg-white shadow-2xl overflow-hidden">
               <div className="flex items-center justify-between bg-teal-700 px-4 py-2.5 text-white">
                 <div className="text-sm font-semibold">
-                  Table Snip Preview → วางลงตั้งแต่เซลล์ {selectedCell} (
-                  {pendingTable.result.rows.length} แถว ×{" "}
-                  {pendingTable.result.rows[0]?.length ?? 0} คอลัมน์)
+                  Table Snip {pendingTable.noTextLayer ? "(Manual Crop + OpenThai OCR)" : "Preview"} → วางลงตั้งแต่เซลล์ {selectedCell}
                 </div>
                 <button
                   type="button"
@@ -656,27 +819,126 @@ export function DocumentViewer({
                   <X className="w-4 h-4" />
                 </button>
               </div>
-              <div className="max-h-72 overflow-auto p-3">
-                <table className="w-full border-collapse text-xs">
-                  <tbody>
-                    {pendingTable.result.rows.map((row, rIdx) => (
-                      <tr
-                        key={rIdx}
-                        className={rIdx === 0 ? "bg-teal-50 font-semibold" : "even:bg-slate-50"}
+
+              <div className="flex-1 overflow-auto p-4 space-y-3 text-xs">
+                {pendingTable.cropImageUrl && (
+                  <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-slate-700">
+                        ภาพตารางที่ลากครอบเอง
+                      </span>
+                      <button
+                        type="button"
+                        disabled={runningOcr}
+                        onClick={async () => {
+                          if (!pendingTable.cropImageUrl) return;
+                          const text = await runOpenThaiOcrOnCrop(
+                            pendingTable.cropImageUrl,
+                            "table"
+                          );
+                          if (text !== null) {
+                            setPendingTable((prev) =>
+                              prev
+                                ? {
+                                    ...prev,
+                                    manualRawText: text,
+                                    result: parseDelimitedTextToTable(
+                                      text,
+                                      prev.rect
+                                    ),
+                                  }
+                                : null
+                            );
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded bg-cyan-700 px-2.5 py-1 font-semibold text-white hover:bg-cyan-800 disabled:opacity-50"
                       >
-                        {row.map((cell, cIdx) => (
-                          <td
-                            key={cIdx}
-                            className="border border-slate-200 px-2 py-1.5 text-slate-800"
+                        {runningOcr ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <FileScan className="w-3.5 h-3.5" />
+                        )}
+                        <span>สแกนตารางด้วย OpenThai OCR {ocrConfig.version}</span>
+                      </button>
+                    </div>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={pendingTable.cropImageUrl}
+                      alt="Cropped table preview"
+                      className="max-h-40 w-auto mx-auto rounded border border-slate-200 bg-white shadow-sm"
+                    />
+                    {ocrError && (
+                      <div className="flex items-center justify-between rounded bg-rose-50 px-2.5 py-1.5 text-[11px] text-rose-700 border border-rose-200">
+                        <span>{ocrError}</span>
+                        <button
+                          type="button"
+                          onClick={onOpenOcrSettings}
+                          className="underline font-semibold ml-2 whitespace-nowrap"
+                        >
+                          ตั้งค่า OCR
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {pendingTable.noTextLayer && (
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">
+                      วางหรือแก้ไขข้อมูลตาราง (คั่นคอลัมน์ด้วย <code>|</code> หรือ Tab หรือเว้นวรรค 2 ช่อง)
+                    </label>
+                    <textarea
+                      rows={4}
+                      value={pendingTable.manualRawText ?? ""}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setPendingTable((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                manualRawText: raw,
+                                result: parseDelimitedTextToTable(raw, prev.rect),
+                              }
+                            : null
+                        );
+                      }}
+                      placeholder={"รายการสินค้า | จำนวน | จำนวนเงิน\nกระดาษ A4 Double A | 10 | 5,500.00\nหมึกพิมพ์เลเซอร์ HP 76A | 1 | 2,350.47"}
+                      className="w-full rounded border border-slate-300 p-2 font-mono text-xs focus:border-teal-600 focus:outline-none"
+                    />
+                  </div>
+                )}
+
+                {pendingTable.result.rows.length > 0 && (
+                  <div className="overflow-auto rounded border border-slate-200">
+                    <table className="w-full border-collapse text-xs">
+                      <tbody>
+                        {pendingTable.result.rows.map((row, rIdx) => (
+                          <tr
+                            key={rIdx}
+                            className={
+                              rIdx === 0
+                                ? "bg-teal-50 font-semibold"
+                                : "even:bg-slate-50"
+                            }
                           >
-                            {cell.text || <span className="text-slate-300">—</span>}
-                          </td>
+                            {row.map((cell, cIdx) => (
+                              <td
+                                key={cIdx}
+                                className="border border-slate-200 px-2 py-1.5 text-slate-800"
+                              >
+                                {cell.text || (
+                                  <span className="text-slate-300">—</span>
+                                )}
+                              </td>
+                            ))}
+                          </tr>
                         ))}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </div>
+
               <div className="flex items-center justify-end gap-2 border-t border-slate-200 bg-slate-50 px-4 py-2.5">
                 <button
                   type="button"
@@ -687,6 +949,7 @@ export function DocumentViewer({
                 </button>
                 <button
                   type="button"
+                  disabled={pendingTable.result.rows.length === 0}
                   onClick={() => {
                     onApplyTableSnip(
                       activeDoc.id,
@@ -695,26 +958,27 @@ export function DocumentViewer({
                     );
                     setPendingTable(null);
                   }}
-                  className="inline-flex items-center gap-1.5 rounded bg-teal-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-700"
+                  className="inline-flex items-center gap-1.5 rounded bg-teal-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-40"
                 >
                   <Check className="w-3.5 h-3.5" />
-                  วางตารางลง Excel พร้อมลิงก์ Snip ทุกเซลล์
+                  วางตารางลง Excel ({pendingTable.result.rows.length} แถว)
                 </button>
               </div>
             </div>
           </div>
         )}
 
-        {/* Manual / Exception Snip Confirmation Popover */}
+        {/* FREEHAND CROP / NO-TEXT-LAYER + OPENTHAI OCR 2.1.4 POPOVER */}
         {pendingManualText && activeDoc && activePage && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
-            <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white shadow-2xl overflow-hidden">
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4">
+            <div className="w-full max-w-lg rounded-xl border border-slate-200 bg-white shadow-2xl overflow-hidden">
               <div
                 style={{ backgroundColor: SNIP_META[pendingManualText.type].color }}
                 className="flex items-center justify-between px-4 py-2.5 text-white"
               >
                 <span className="text-sm font-semibold">
-                  {SNIP_META[pendingManualText.type].label} → เซลล์ {selectedCell}
+                  {SNIP_META[pendingManualText.type].label} → เซลล์ {selectedCell}{" "}
+                  {pendingManualText.noTextLayer && "(Manual Crop / No Text Layer)"}
                 </span>
                 <button
                   type="button"
@@ -724,10 +988,64 @@ export function DocumentViewer({
                   <X className="w-4 h-4" />
                 </button>
               </div>
+
               <div className="space-y-3 p-4 text-xs">
+                {/* Cropped Image Preview + OpenThai OCR 2.1.4 Action */}
+                {pendingManualText.cropImageUrl && (
+                  <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-slate-700">
+                        ภาพพื้นที่ที่ลากครอบเอง
+                      </span>
+                      <button
+                        type="button"
+                        disabled={runningOcr}
+                        onClick={async () => {
+                          if (!pendingManualText.cropImageUrl) return;
+                          const ocrText = await runOpenThaiOcrOnCrop(
+                            pendingManualText.cropImageUrl,
+                            "text"
+                          );
+                          if (ocrText !== null) {
+                            setPendingManualText((prev) =>
+                              prev ? { ...prev, text: ocrText } : null
+                            );
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded bg-cyan-700 px-2.5 py-1 font-semibold text-white hover:bg-cyan-800 disabled:opacity-50"
+                      >
+                        {runningOcr ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <FileScan className="w-3.5 h-3.5" />
+                        )}
+                        <span>อ่านด้วย OpenThai OCR {ocrConfig.version}</span>
+                      </button>
+                    </div>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={pendingManualText.cropImageUrl}
+                      alt="Cropped snip preview"
+                      className="max-h-32 w-auto mx-auto rounded border border-slate-200 bg-white shadow-sm"
+                    />
+                    {ocrError && (
+                      <div className="flex items-center justify-between rounded bg-rose-50 px-2.5 py-1.5 text-[11px] text-rose-700 border border-rose-200">
+                        <span className="truncate">{ocrError}</span>
+                        <button
+                          type="button"
+                          onClick={onOpenOcrSettings}
+                          className="underline font-semibold ml-2 whitespace-nowrap"
+                        >
+                          ตั้งค่า OCR
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">
-                    ข้อความ / ตัวเลขที่ดึงได้ (แก้ไขได้สำหรับรูปสแกน)
+                    ข้อความ / ตัวเลขที่จะลงในเซลล์ {selectedCell} (พิมพ์เองหรือแก้ผลจาก OCR ได้)
                   </label>
                   <input
                     type="text"
@@ -738,10 +1056,11 @@ export function DocumentViewer({
                         prev ? { ...prev, text: e.target.value } : null
                       )
                     }
-                    placeholder="กรอกค่าที่ต้องการวางลง Excel..."
+                    placeholder="เช่น 8,400.00 หรือ REC-2026-089"
                     className="w-full rounded border border-slate-300 px-2.5 py-1.5 font-mono text-xs focus:border-[#217346] focus:outline-none"
                   />
                 </div>
+
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">
                     Auditor Note / เหตุผลประกอบ
@@ -759,6 +1078,7 @@ export function DocumentViewer({
                   />
                 </div>
               </div>
+
               <div className="flex items-center justify-end gap-2 border-t border-slate-200 bg-slate-50 px-4 py-2.5">
                 <button
                   type="button"
@@ -770,21 +1090,17 @@ export function DocumentViewer({
                 <button
                   type="button"
                   onClick={() => {
-                    const numVal = Number(
-                      pendingManualText.text.replace(/[,฿$\s]/g, "")
-                    );
+                    const numVal = parseLocaleNumber(pendingManualText.text);
                     onCreateSnipFromRect(
                       pendingManualText.type,
                       activeDoc.id,
                       activePage.pageIndex,
                       pendingManualText.rect,
-                      pendingManualText.text ||
+                      pendingManualText.text.trim() ||
                         (pendingManualText.type === "exception"
                           ? "Exception"
                           : "Verified"),
-                      !Number.isNaN(numVal) && pendingManualText.text.trim() !== ""
-                        ? numVal
-                        : null,
+                      numVal,
                       pendingManualText.note
                     );
                     setPendingManualText(null);
@@ -792,7 +1108,7 @@ export function DocumentViewer({
                   style={{ backgroundColor: SNIP_META[pendingManualText.type].color }}
                   className="rounded px-3.5 py-1.5 text-xs font-semibold text-white hover:opacity-90"
                 >
-                  บันทึก Snip
+                  บันทึก Snip ลงเซลล์ {selectedCell}
                 </button>
               </div>
             </div>
@@ -820,7 +1136,7 @@ export function DocumentViewer({
               value={focusedSnip.note ?? ""}
               onChange={(e) => onUpdateSnipNote(focusedSnip.id, e.target.value)}
               placeholder="เพิ่ม Auditor Note..."
-              className="h-6 w-48 rounded border border-slate-200 px-2 text-[11px] focus:border-[#217346] focus:outline-none"
+              className="h-6 w-44 rounded border border-slate-200 px-2 text-[11px] focus:border-[#217346] focus:outline-none"
             />
             <button
               type="button"

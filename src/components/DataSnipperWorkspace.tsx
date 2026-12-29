@@ -32,6 +32,14 @@ import { SpreadsheetGrid } from "./SpreadsheetGrid";
 import { DocumentViewer } from "./DocumentViewer";
 import { DocumentMatchingModal, DocuMineModal } from "./AutomationModals";
 import { AuditTrailDrawer } from "./AuditTrailDrawer";
+import { WelcomeSplash } from "./WelcomeSplash";
+import { SettingsModal, SettingsTab } from "./SettingsModal";
+import {
+  AppIntegrationConfig,
+  getDefaultIntegrationConfig,
+  loadIntegrationConfig,
+  saveIntegrationConfig,
+} from "@/lib/ai-config";
 
 const STORAGE_KEY = "datasnipper_excel_workspace_v1";
 
@@ -53,6 +61,13 @@ export function DataSnipperWorkspace() {
   const [isUploading, setIsUploading] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
+  const [showWelcome, setShowWelcome] = useState(true);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("ai");
+  const [integrations, setIntegrations] = useState<AppIntegrationConfig>(() =>
+    getDefaultIntegrationConfig()
+  );
+
   const containerRef = useRef<HTMLDivElement>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -62,9 +77,15 @@ export function DataSnipperWorkspace() {
     toastTimerRef.current = setTimeout(() => setToast(null), 3400);
   }, []);
 
-  // Hydrate persisted state from localStorage once on mount
+  // Hydrate persisted state & integration configs from localStorage once on mount
   useEffect(() => {
     try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("skipWelcome") === "1") {
+        setShowWelcome(false);
+      }
+      setIntegrations(loadIntegrationConfig());
+
       const saved = window.localStorage.getItem(STORAGE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved) as WorkspaceState;
@@ -873,6 +894,12 @@ export function DataSnipperWorkspace() {
         snipCounts={snipCounts}
         signOff={workspace.signOff}
         isUploading={isUploading}
+        integrations={integrations}
+        onOpenSettings={(tab = "ai") => {
+          setSettingsTab(tab);
+          setSettingsOpen(true);
+        }}
+        onShowWelcome={() => setShowWelcome(true)}
       />
 
       {/* Split Workspace: Left = Excel Grid, Right = Document Viewer */}
@@ -936,6 +963,11 @@ export function DataSnipperWorkspace() {
             selectedCell={selectedCell}
             snips={workspace.snips}
             activeSnipId={activeSnipId}
+            ocrConfig={integrations.ocr}
+            onOpenOcrSettings={() => {
+              setSettingsTab("ocr");
+              setSettingsOpen(true);
+            }}
             onCreateSnipFromRect={handleCreateSnipFromRect}
             onApplyTableSnip={handleApplyTableSnip}
             onSelectSnipFromDocument={handleSelectSnipFromDocument}
@@ -958,7 +990,39 @@ export function DataSnipperWorkspace() {
         open={docuMineOpen}
         onClose={() => setDocuMineOpen(false)}
         documents={workspace.documents}
+        aiConfig={integrations.ai}
+        onOpenAiSettings={() => {
+          setSettingsTab("ai");
+          setSettingsOpen(true);
+        }}
         onApplyExtraction={handleApplyDocuMine}
+      />
+
+      {/* Animated App Launch Welcome & Prepared Entra ID Screen */}
+      {showWelcome && (
+        <WelcomeSplash
+          config={integrations}
+          onEnterWorkspace={() => setShowWelcome(false)}
+          onOpenSettings={(tab = "ai") => {
+            setSettingsTab(tab);
+            setSettingsOpen(true);
+          }}
+        />
+      )}
+
+      {/* AI Provider, OpenThai OCR 2.1.4 & Microsoft Entra ID Settings */}
+      <SettingsModal
+        open={settingsOpen}
+        initialTab={settingsTab}
+        config={integrations}
+        onSave={(next) => {
+          setIntegrations(next);
+          saveIntegrationConfig(next);
+          showToast(
+            `บันทึกการตั้งค่าแล้ว (AI: ${next.ai.provider} · OpenThai OCR ${next.ocr.version})`
+          );
+        }}
+        onClose={() => setSettingsOpen(false)}
       />
 
       {/* Audit Trail & Sign-Off Drawer */}

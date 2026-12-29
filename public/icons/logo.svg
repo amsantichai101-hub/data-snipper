@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#14532D" />
+      <stop offset="55%" stop-color="#217346" />
+      <stop offset="100%" stop-color="#0F766E" />
+    </linearGradient>
+    <linearGradient id="snipGrad" x1="180" y1="150" x2="430" y2="400" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" />
+      <stop offset="100%" stop-color="#60A5FA" />
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded App Tile -->
+  <rect x="16" y="16" width="480" height="480" rx="108" fill="url(#bgGrad)" />
+  <rect x="16" y="16" width="480" height="480" rx="108" stroke="rgba(255,255,255,0.18)" stroke-width="6" />
+
+  <!-- Subtle Excel Sheet Grid -->
+  <rect x="92" y="108" width="268" height="296" rx="26" fill="rgba(255,255,255,0.96)" />
+  <rect x="92" y="108" width="268" height="62" rx="26" fill="#DCFCE7" />
+  <rect x="92" y="144" width="268" height="26" fill="#DCFCE7" />
+
+  <!-- Grid Lines -->
+  <line x1="176" y1="108" x2="176" y2="404" stroke="#CBD5E1" stroke-width="5" />
+  <line x1="274" y1="108" x2="274" y2="404" stroke="#CBD5E1" stroke-width="5" />
+  <line x1="92" y1="170" x2="360" y2="170" stroke="#86EFAC" stroke-width="5" />
+  <line x1="92" y1="230" x2="360" y2="230" stroke="#E2E8F0" stroke-width="5" />
+  <line x1="92" y1="290" x2="360" y2="290" stroke="#E2E8F0" stroke-width="5" />
+  <line x1="92" y1="350" x2="360" y2="350" stroke="#E2E8F0" stroke-width="5" />
+
+  <!-- Snipped Cell Highlights -->
+  <rect x="180" y="234" width="90" height="52" rx="8" fill="#DBEAFE" stroke="#2563EB" stroke-width="5" />
+  <rect x="278" y="294" width="76" height="52" rx="8" fill="#DCFCE7" stroke="#16A34A" stroke-width="5" />
+
+  <!-- Floating Precision Snip Frame Overlay -->
+  <rect x="220" y="182" width="212" height="174" rx="24" fill="rgba(15,23,42,0.78)" stroke="url(#snipGrad)" stroke-width="10" stroke-dasharray="22 12" />
+
+  <!-- Glowing Snip Target Bars inside frame -->
+  <rect x="252" y="220" width="146" height="22" rx="11" fill="#38BDF8" />
+  <rect x="252" y="260" width="108" height="18" rx="9" fill="rgba(255,255,255,0.85)" />
+  <rect x="252" y="296" width="134" height="24" rx="10" fill="#4ADE80" />
+
+  <!-- Corner Precision Badge -->
+  <circle cx="408" cy="186" r="34" fill="#2563EB" stroke="#FFFFFF" stroke-width="8" />
+  <path d="M396 186L405 195L422 176" stroke="#FFFFFF" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" />
+</svg>

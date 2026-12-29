@@ -25,8 +25,11 @@ import {
   Coins,
   Unlink,
   MousePointer2,
+  Settings2,
+  Home,
 } from "lucide-react";
 import { CellStyle, SignOffState, SNIP_META, SnipType } from "@/types/datasnipper";
+import { AppIntegrationConfig } from "@/lib/ai-config";
 
 export type RibbonTab = "home" | "datasnipper" | "review";
 
@@ -52,6 +55,9 @@ interface ExcelRibbonProps {
   snipCounts: Record<SnipType, number>;
   signOff: SignOffState;
   isUploading: boolean;
+  integrations: AppIntegrationConfig;
+  onOpenSettings: (tab?: "ai" | "ocr" | "entra") => void;
+  onShowWelcome: () => void;
 }
 
 export function ExcelRibbon({
@@ -76,6 +82,9 @@ export function ExcelRibbon({
   snipCounts,
   signOff,
   isUploading,
+  integrations,
+  onOpenSettings,
+  onShowWelcome,
 }: ExcelRibbonProps) {
   const docInputRef = useRef<HTMLInputElement>(null);
   const xlsxInputRef = useRef<HTMLInputElement>(null);
@@ -139,9 +148,12 @@ export function ExcelRibbon({
       {/* Top Excel Green Title Bar */}
       <div className="flex items-center justify-between bg-[#217346] px-3 py-1.5 text-white">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="flex h-6 w-6 items-center justify-center rounded bg-white/15 font-bold text-xs tracking-tight">
-            XL
-          </div>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/icons/icon-64.png"
+            alt="DataSnipper Logo"
+            className="h-6 w-6 rounded-md shadow-sm ring-1 ring-white/25 shrink-0"
+          />
           <span className="truncate text-sm font-semibold tracking-tight">
             {workbookName}
           </span>
@@ -150,7 +162,28 @@ export function ExcelRibbon({
           </span>
         </div>
 
-        <div className="flex items-center gap-2 text-xs">
+        <div className="flex items-center gap-1.5 text-xs">
+          <button
+            type="button"
+            onClick={() => onOpenSettings("ai")}
+            className="inline-flex items-center gap-1 rounded bg-white/15 px-2 py-1 text-[11px] font-medium hover:bg-white/25 transition"
+            title="ตั้งค่า AI Provider, OpenThai OCR 2.1.4 และ Microsoft Entra ID"
+          >
+            <Settings2 className="w-3.5 h-3.5" />
+            <span className="hidden lg:inline">
+              AI: {integrations.ai.provider === "local-heuristic" ? "Local" : integrations.ai.provider} · OCR {integrations.ocr.version}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onShowWelcome}
+            className="inline-flex items-center gap-1 rounded bg-white/10 px-2 py-1 text-[11px] font-medium hover:bg-white/20 transition"
+            title="เปิดหน้า Welcome & Entra ID"
+          >
+            <Home className="w-3.5 h-3.5" />
+          </button>
+
           <button
             type="button"
             onClick={onToggleAuditDrawer}
