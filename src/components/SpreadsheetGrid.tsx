@@ -244,40 +244,6 @@ export function SpreadsheetGrid({
         )}
       </div>
 
-      {/* Active Snip Guidance Banner */}
-      {activeSnipTool && (
-        <div
-          style={{
-            backgroundColor: SNIP_META[activeSnipTool].bgSoft,
-            borderColor: SNIP_META[activeSnipTool].color,
-          }}
-          className="flex items-center justify-between border-b px-3 py-1 text-xs"
-        >
-          <div className="flex items-center gap-2 font-medium text-slate-800">
-            <span
-              style={{ backgroundColor: SNIP_META[activeSnipTool].color }}
-              className="inline-flex h-4 w-4 items-center justify-center rounded text-[10px] font-bold text-white"
-            >
-              {SNIP_META[activeSnipTool].badgeText}
-            </span>
-            <span>
-              <strong>{SNIP_META[activeSnipTool].label}</strong> กำลังทำงานบนเซลล์{" "}
-              <code className="rounded bg-white/80 px-1.5 py-0.5 font-mono font-bold text-slate-900">
-                {selectedCell}
-              </code>{" "}
-              {activeSnipTool === "sum"
-                ? "— ลากคลุมตัวเลขหลายจุดบนเอกสารขวาเพื่อบวกรวมลงเซลล์นี้"
-                : activeSnipTool === "table"
-                ? "— ลากคลุมทั้งตารางในเอกสารขวาเพื่อวางลงตั้งแต่เซลล์นี้"
-                : "— ลากคลุมข้อความหรือตัวเลขบนเอกสารด้านขวาเพื่อตัดและเชื่อมหลักฐาน"}
-            </span>
-          </div>
-          <span className="hidden md:inline text-[11px] text-slate-600">
-            กด Esc เพื่อปิดโหมด Snip
-          </span>
-        </div>
-      )}
-
       {/* Spreadsheet Grid */}
       <div
         ref={gridContainerRef}

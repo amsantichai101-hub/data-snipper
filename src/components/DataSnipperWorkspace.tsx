@@ -72,6 +72,7 @@ import { ShareModal } from "./ShareModal";
 import { SmartAuditDrawer } from "./SmartAuditDrawer";
 import { UserManualModal } from "./UserManualModal";
 import { UserTourOverlay } from "./UserTourOverlay";
+import { QuickGuideBar } from "./QuickGuideBar";
 
 const COLLAB_CHANNEL = "datasnipper_collab_sync_v1";
 
@@ -124,6 +125,7 @@ export function DataSnipperWorkspace() {
   const [shareModalOpen, setShareModalOpen] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
   const [tourActive, setTourActive] = useState(false);
+  const [guideVisible, setGuideVisible] = useState(true);
 
   const [isUploading, setIsUploading] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -341,6 +343,13 @@ export function DataSnipperWorkspace() {
       ),
     [workspace.snips, activeSheet.id, selectedCell]
   );
+
+  const activeSumInfo = useMemo(() => {
+    const sumSnip = selectedCellSnips.find((s) => s.type === "sum");
+    if (!sumSnip) return null;
+    const { total } = buildSumSnipFormula(sumSnip.regions);
+    return { count: sumSnip.regions.length, total };
+  }, [selectedCellSnips]);
 
   const updateActiveSheet = useCallback(
     (updater: (sheet: SheetData) => SheetData) => {
@@ -1268,6 +1277,21 @@ export function DataSnipperWorkspace() {
         onStartTour={() => setTourActive(true)}
         smartAnomalyCount={smartReport.summary.highCount}
         collaboratorCount={activeSet.sharedWith.length}
+      />
+
+      <QuickGuideBar
+        visible={guideVisible}
+        onDismiss={() => setGuideVisible(false)}
+        selectedCell={selectedCell}
+        activeSnipTool={activeSnipTool}
+        canEdit={canEdit}
+        sumInfo={activeSumInfo}
+        onOpenDocMatching={() => setDocMatchingOpen(true)}
+        onOpenSmartAudit={() => setSmartAuditOpen(true)}
+        onFinishSum={() => {
+          setActiveSnipTool("text");
+          showToast(`บันทึกยอดรวมลงเซลล์ ${selectedCell} เรียบร้อยแล้ว`);
+        }}
       />
 
       <div

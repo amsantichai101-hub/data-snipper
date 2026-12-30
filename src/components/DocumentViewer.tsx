@@ -105,6 +105,7 @@ export function DocumentViewer({
   const [zoom, setZoom] = useState(0.68);
   const [showOcrBoxes, setShowOcrBoxes] = useState(false);
   const [forceManualCrop, setForceManualCrop] = useState(false);
+  const [hoveredTokenId, setHoveredTokenId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [dragState, setDragState] = useState<{
     startX: number;
@@ -402,11 +403,7 @@ export function DocumentViewer({
         noTextLayer: true,
       });
 
-      if (
-        cropPreview &&
-        ocrConfig.enabled &&
-        ocrConfig.autoRunOnNoTextLayer
-      ) {
+      if (cropPreview) {
         const text = await runOpenThaiOcrOnCrop(cropPreview, "table");
         if (text) {
           setPendingTable((prev) =>
@@ -819,6 +816,45 @@ export function DocumentViewer({
                 })}
               </div>
             )}
+
+            {/* Interactive Hover-to-Click Snip Layer (1-click friendly highlighting on any recognized word/number) */}
+            {activeSnipTool &&
+              activeSnipTool !== "table" &&
+              !forceManualCrop &&
+              !dragState &&
+              activePage.tokens.map((tok) => {
+                const isHovered = hoveredTokenId === tok.id;
+                const meta = SNIP_META[activeSnipTool];
+                return (
+                  <div
+                    key={`hit-${tok.id}`}
+                    onMouseEnter={() => setHoveredTokenId(tok.id)}
+                    onMouseLeave={() =>
+                      setHoveredTokenId((prev) => (prev === tok.id ? null : prev))
+                    }
+                    style={{
+                      left: `calc(${tok.rect.x * 100}% - 2px)`,
+                      top: `calc(${tok.rect.y * 100}% - 1px)`,
+                      width: `calc(${tok.rect.width * 100}% + 4px)`,
+                      height: `calc(${tok.rect.height * 100}% + 2px)`,
+                      backgroundColor: isHovered ? meta.bgSoft : "transparent",
+                      border: isHovered
+                        ? `1.5px dashed ${meta.color}`
+                        : "1px solid transparent",
+                    }}
+                    className="absolute z-10 rounded-[3px] transition-colors cursor-pointer"
+                  >
+                    {isHovered && (
+                      <span
+                        style={{ backgroundColor: meta.color }}
+                        className="pointer-events-none absolute -top-5 left-0 z-30 rounded px-1.5 py-0.5 text-[10px] font-semibold text-white shadow-md whitespace-nowrap"
+                      >
+                        คลิกเพื่อดึงลง {selectedCell}
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
 
             {(showOcrBoxes || (activePage.imageDataUrl && searchMatches.size > 0)) &&
               activePage.tokens.map((tok) => {

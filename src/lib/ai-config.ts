@@ -126,7 +126,7 @@ export function getDefaultIntegrationConfig(): AppIntegrationConfig {
       temperature: 0.1,
     },
     ocr: {
-      enabled: true,
+      enabled: false,
       version: "2.1.4",
       mode: "self-hosted-multipart",
       endpointUrl: "http://localhost:8000/ocr",
@@ -134,7 +134,7 @@ export function getDefaultIntegrationConfig(): AppIntegrationConfig {
       apiKeyHeader: "apikey",
       model: "openthai-ocr-2.1.4",
       language: "th+en",
-      autoRunOnNoTextLayer: false,
+      autoRunOnNoTextLayer: true,
     },
     entra: getDefaultEntraConfig(),
   };
