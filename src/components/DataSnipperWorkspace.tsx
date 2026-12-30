@@ -111,7 +111,7 @@ export function DataSnipperWorkspace() {
   const [hydrated, setHydrated] = useState(false);
 
   const [ribbonTab, setRibbonTab] = useState<RibbonTab>("datasnipper");
-  const [activeSnipTool, setActiveSnipTool] = useState<SnipType | null>(null);
+  const [activeSnipTool, setActiveSnipTool] = useState<SnipType | null>("text");
   const [selectedCell, setSelectedCell] = useState<string>("E3");
   const [activeSnipId, setActiveSnipId] = useState<string | null>(null);
 
@@ -268,7 +268,15 @@ export function DataSnipperWorkspace() {
     [activeSet.id, currentUser.displayName]
   );
 
-  // Global keyboard shortcuts (1-5 Snip tools, Escape to exit Snip mode)
+  // Keep activeSnipTool aligned with edit permission (Reviewer = Select mode, Auditor/Admin = ready to snip)
+  useEffect(() => {
+    if (!canEdit) {
+      setActiveSnipTool(null);
+    } else if (activeSnipTool === null) {
+      setActiveSnipTool("text");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canEdit, currentUser.role]);
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -1334,6 +1342,22 @@ export function DataSnipperWorkspace() {
             onSelectSnipFromDocument={handleSelectSnipFromDocument}
             onDeleteSnip={handleDeleteSnip}
             onUpdateSnipNote={handleUpdateSnipNote}
+            onUpdatePageTokens={(documentId, pageIndex, tokens) => {
+              setWorkspace((prev) => ({
+                ...prev,
+                documents: prev.documents.map((d) =>
+                  d.id !== documentId
+                    ? d
+                    : {
+                        ...d,
+                        pages: d.pages.map((p) =>
+                          p.pageIndex === pageIndex ? { ...p, tokens } : p
+                        ),
+                      }
+                ),
+              }));
+              showToast(`สแกนข้อความทั้งหน้าสำเร็จ (${tokens.length} คำพร้อมทำ Snip ทันที)`);
+            }}
           />
         </div>
       </div>

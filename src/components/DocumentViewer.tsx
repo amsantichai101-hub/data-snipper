@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import {
   AuditDocument,
+  DocumentTextToken,
   NormalizedRect,
   SNIP_META,
   SnipLink,
@@ -35,6 +36,10 @@ import {
   cropRegionFromDataUrl,
   parseDelimitedTextToTable,
 } from "@/lib/image-crop";
+import {
+  runBrowserOcrOnImage,
+  scanFullPageTokensWithBrowserOcr,
+} from "@/lib/browser-ocr";
 import { OpenThaiOcrConfig } from "@/lib/ai-config";
 import { parseLocaleNumber } from "@/lib/formula";
 
@@ -69,6 +74,11 @@ interface DocumentViewerProps {
   onSelectSnipFromDocument: (snip: SnipLink) => void;
   onDeleteSnip: (snipId: string) => void;
   onUpdateSnipNote: (snipId: string, note: string) => void;
+  onUpdatePageTokens: (
+    documentId: string,
+    pageIndex: number,
+    tokens: DocumentTextToken[]
+  ) => void;
 }
 
 export function DocumentViewer({
@@ -90,6 +100,7 @@ export function DocumentViewer({
   onSelectSnipFromDocument,
   onDeleteSnip,
   onUpdateSnipNote,
+  onUpdatePageTokens,
 }: DocumentViewerProps) {
   const [zoom, setZoom] = useState(0.68);
   const [showOcrBoxes, setShowOcrBoxes] = useState(false);
@@ -120,7 +131,9 @@ export function DocumentViewer({
   } | null>(null);
 
   const [runningOcr, setRunningOcr] = useState(false);
+  const [ocrProgressText, setOcrProgressText] = useState<string>("");
   const [ocrError, setOcrError] = useState<string | null>(null);
+  const [scanningFullPage, setScanningFullPage] = useState(false);
 
   const pageStageRef = useRef<HTMLDivElement>(null);
   const scrollWrapRef = useRef<HTMLDivElement>(null);
@@ -210,59 +223,148 @@ export function DocumentViewer({
   ): Promise<string | null> => {
     setRunningOcr(true);
     setOcrError(null);
+    setOcrProgressText("กำลังอ่านข้อความ...");
     try {
-      const effectiveConfig = preferVision
-        ? { ...ocrConfig, mode: "openai-vision" as const }
-        : ocrConfig;
-      const res = await fetch("/api/ocr", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "ocr",
-          config: effectiveConfig,
-          imageDataUrl: cropUrl,
-          task,
-        }),
-      });
-      const json = (await res.json()) as {
-        ok?: boolean;
-        text?: string;
-        error?: string;
-      };
-      if (!json.ok) {
-        setOcrError(
-          isAdmin
-            ? json.error || "ไม่สามารถเชื่อมต่อบริการอ่านข้อความได้"
-            : "ระบบอ่านข้อความอัตโนมัติยังไม่พร้อมใช้งาน กรุณาพิมพ์ค่าเองหรือติดต่อผู้ดูแลระบบ"
-        );
-        return null;
+      // 1. Try external OpenThai OCR / Vision server first if configured
+      if (ocrConfig.enabled && ocrConfig.endpointUrl?.trim()) {
+        try {
+          const effectiveConfig = preferVision
+            ? { ...ocrConfig, mode: "openai-vision" as const }
+            : ocrConfig;
+          const res = await fetch("/api/ocr", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              action: "ocr",
+              config: effectiveConfig,
+              imageDataUrl: cropUrl,
+              task,
+            }),
+          });
+          const json = (await res.json()) as {
+            ok?: boolean;
+            text?: string;
+            error?: string;
+          };
+          if (json.ok && json.text && json.text.trim()) {
+            return json.text.trim();
+          }
+        } catch {
+          // External server unreachable — seamlessly fall back to built-in browser OCR below
+        }
       }
-      return json.text ?? "";
+
+      // 2. Built-in Real Browser OCR fallback (Thai + English) — works 100% out of the box!
+      setOcrProgressText("กำลังวิเคราะห์ภาพ (ไทย/อังกฤษ)...");
+      const localRes = await runBrowserOcrOnImage(cropUrl, "tha+eng", (p) => {
+        setOcrProgressText(`กำลังอ่านข้อความ... ${p.progress}%`);
+      });
+
+      if (!localRes.text) {
+        setOcrError("ไม่พบข้อความที่ชัดเจนในกรอบที่เลือก สามารถพิมพ์แก้ไขเองได้ทันที");
+        return "";
+      }
+      return localRes.text;
     } catch (err) {
       setOcrError(
         isAdmin
           ? err instanceof Error
             ? err.message
-            : "เชื่อมต่อ OCR ไม่สำเร็จ"
-          : "ไม่สามารถเชื่อมต่อบริการอ่านข้อความอัตโนมัติได้ กรุณาพิมพ์ค่าเอง"
+            : "อ่านข้อความไม่สำเร็จ"
+          : "ไม่สามารถอ่านภาพอัตโนมัติได้ กรุณาพิมพ์ค่าเอง"
       );
       return null;
     } finally {
       setRunningOcr(false);
+      setOcrProgressText("");
     }
   };
+
+  const handleScanFullPage = async () => {
+    if (!activeDoc || !activePage || !activePage.imageDataUrl) return;
+    setScanningFullPage(true);
+    setOcrProgressText("กำลังสแกนข้อความทั้งหน้า...");
+    try {
+      const tokens = await scanFullPageTokensWithBrowserOcr(
+        activePage.imageDataUrl,
+        activeDoc.id,
+        activePage.pageIndex,
+        (p) => setOcrProgressText(`กำลังสแกนทั้งหน้า... ${p.progress}%`)
+      );
+      if (tokens.length > 0) {
+        onUpdatePageTokens(activeDoc.id, activePage.pageIndex, tokens);
+      }
+    } finally {
+      setScanningFullPage(false);
+      setOcrProgressText("");
+    }
+  };
+
+  const dragRef = useRef<{
+    startX: number;
+    startY: number;
+    currX: number;
+    currY: number;
+  } | null>(null);
 
   const handleStageMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!activeSnipTool || e.button !== 0 || !activePage) return;
     e.preventDefault();
     const pt = getRelativePoint(e.clientX, e.clientY);
-    setDragState({ startX: pt.x, startY: pt.y, currX: pt.x, currY: pt.y });
+    const next = { startX: pt.x, startY: pt.y, currX: pt.x, currY: pt.y };
+    dragRef.current = next;
+    setDragState(next);
+
+    const onWindowMove = (ev: MouseEvent) => {
+      if (!dragRef.current) return;
+      const p = getRelativePoint(ev.clientX, ev.clientY);
+      const updated = { ...dragRef.current, currX: p.x, currY: p.y };
+      dragRef.current = updated;
+      setDragState(updated);
+    };
+
+    const onWindowUp = () => {
+      window.removeEventListener("mousemove", onWindowMove);
+      window.removeEventListener("mouseup", onWindowUp);
+      const finalDrag = dragRef.current;
+      dragRef.current = null;
+      setDragState(null);
+      if (!finalDrag || !activeSnipTool || !activePage) return;
+
+      const rect = normalizeRect(
+        finalDrag.startX,
+        finalDrag.startY,
+        finalDrag.currX,
+        finalDrag.currY
+      );
+
+      if (rect.width < 0.008 && rect.height < 0.008) {
+        const hitToken = activePage.tokens.find(
+          (t) =>
+            finalDrag.currX >= t.rect.x - 0.006 &&
+            finalDrag.currX <= t.rect.x + t.rect.width + 0.006 &&
+            finalDrag.currY >= t.rect.y - 0.006 &&
+            finalDrag.currY <= t.rect.y + t.rect.height + 0.006
+        );
+        if (hitToken && activeSnipTool !== "table" && !forceManualCrop) {
+          void finalizeSelectionRect(hitToken.rect);
+        }
+        return;
+      }
+
+      void finalizeSelectionRect(rect);
+    };
+
+    window.addEventListener("mousemove", onWindowMove);
+    window.addEventListener("mouseup", onWindowUp);
   };
 
-  const handleStageMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!dragState) return;
-    const pt = getRelativePoint(e.clientX, e.clientY);
-    setDragState((prev) => (prev ? { ...prev, currX: pt.x, currY: pt.y } : null));
+  const handleStageMouseMove = () => {
+    // Handled via window mousemove listener during drag so releasing outside page never gets stuck
+  };
+
+  const handleStageMouseUp = () => {
+    // Handled via window mouseup listener during drag
   };
 
   const finalizeSelectionRect = async (rect: NormalizedRect) => {
@@ -340,11 +442,7 @@ export function DocumentViewer({
         noTextLayer: true,
       });
 
-      if (
-        cropPreview &&
-        ocrConfig.enabled &&
-        ocrConfig.autoRunOnNoTextLayer
-      ) {
+      if (cropPreview) {
         const ocrText = await runOpenThaiOcrOnCrop(cropPreview, "text");
         if (ocrText !== null) {
           setPendingManualText((prev) =>
@@ -375,37 +473,6 @@ export function DocumentViewer({
       extracted.text,
       extracted.numericValue
     );
-  };
-
-  const handleStageMouseUp = () => {
-    if (!dragState || !activeSnipTool || !activePage) {
-      setDragState(null);
-      return;
-    }
-
-    const rect = normalizeRect(
-      dragState.startX,
-      dragState.startY,
-      dragState.currX,
-      dragState.currY
-    );
-    setDragState(null);
-
-    if (rect.width < 0.008 && rect.height < 0.008) {
-      const hitToken = activePage.tokens.find(
-        (t) =>
-          dragState.currX >= t.rect.x - 0.006 &&
-          dragState.currX <= t.rect.x + t.rect.width + 0.006 &&
-          dragState.currY >= t.rect.y - 0.006 &&
-          dragState.currY <= t.rect.y + t.rect.height + 0.006
-      );
-      if (hitToken && activeSnipTool !== "table" && !forceManualCrop) {
-        void finalizeSelectionRect(hitToken.rect);
-      }
-      return;
-    }
-
-    void finalizeSelectionRect(rect);
   };
 
   const activeDragRect = dragState
@@ -594,16 +661,37 @@ export function DocumentViewer({
                 : "เปิดโหมดลากครอบภาพเอง — เลือก Snip (1-5) แล้วลากครอบพื้นที่ที่ต้องการบนเอกสาร"}
             </span>
           </div>
-          {isAdmin && (
-            <button
-              type="button"
-              onClick={onOpenOcrSettings}
-              className="inline-flex items-center gap-1 rounded bg-white border border-cyan-300 px-2 py-0.5 text-[10px] font-semibold text-cyan-800 hover:bg-cyan-100"
-            >
-              <Settings2 className="w-3 h-3" />
-              <span>ตั้งค่า OCR</span>
-            </button>
-          )}
+          <div className="flex items-center gap-1.5">
+            {pageHasNoTextLayer && activePage?.imageDataUrl && (
+              <button
+                type="button"
+                disabled={scanningFullPage}
+                onClick={handleScanFullPage}
+                className="inline-flex items-center gap-1 rounded bg-cyan-700 px-2.5 py-0.5 text-[10px] font-semibold text-white hover:bg-cyan-800 disabled:opacity-50"
+              >
+                {scanningFullPage ? (
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                ) : (
+                  <FileScan className="w-3 h-3" />
+                )}
+                <span>
+                  {scanningFullPage
+                    ? ocrProgressText || "กำลังสแกน..."
+                    : "สแกนข้อความทั้งหน้า (Auto-OCR)"}
+                </span>
+              </button>
+            )}
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={onOpenOcrSettings}
+                className="inline-flex items-center gap-1 rounded bg-white border border-cyan-300 px-2 py-0.5 text-[10px] font-semibold text-cyan-800 hover:bg-cyan-100"
+              >
+                <Settings2 className="w-3 h-3" />
+                <span>ตั้งค่า OCR</span>
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -1036,7 +1124,11 @@ export function DocumentViewer({
                           ) : (
                             <FileScan className="w-3.5 h-3.5" />
                           )}
-                          <span>อ่านข้อความอัตโนมัติ</span>
+                          <span>
+                            {runningOcr
+                              ? ocrProgressText || "กำลังอ่าน..."
+                              : "อ่านข้อความอัตโนมัติ"}
+                          </span>
                         </button>
                         <button
                           type="button"
